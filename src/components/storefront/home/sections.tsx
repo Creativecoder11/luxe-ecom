@@ -14,6 +14,7 @@ import { Carousel } from "./carousel";
 import { ContentImage } from "./content-image";
 import { Countdown } from "./countdown";
 import { GradientHeading } from "./gradient-heading";
+import { LoopSlider } from "./loop-slider";
 import { TabbedProducts } from "./tabbed-products";
 
 /** A banner after fallbacks are applied: always has a title and a destination. */
@@ -125,20 +126,19 @@ export function BannerSlider({ banners }: { banners: ResolvedBanner[] }) {
   if (banners.length === 0) return null;
   return (
     <div className="bg-[#f3f3f3] pb-5">
-      <Carousel label="Featured collections" trackClassName="gap-5 px-[7.5%] md:px-[20%]" arrows="sides" arrowInset="inside" startAt={banners.length > 2 ? 1 : 0}>
-        {banners.map((b, i) => (
-          <li key={i} className="w-[85%] shrink-0 snap-center md:w-[60%]">
-            <BannerLink banner={b} className="group relative isolate flex aspect-[4/3] items-end overflow-hidden rounded-xl sm:aspect-[856/493]">
-              <ContentImage imageKey={b.imageKey} alt={b.imageAlt} index={i + 1} sizes="(min-width: 768px) 40vw, 85vw" className="-z-10 transition-transform duration-700 group-hover:scale-[1.03]" />
-              <div className={cn(scrim, "-z-10")} />
-              <div className="max-w-xl p-6 text-white sm:p-7">
-                <h2 className="font-display text-2xl font-semibold tracking-[-0.02em] sm:text-[2.125rem]">{b.title}</h2>
-                {b.subtitle ? <p className="mt-2 max-w-sm text-[0.9375rem] leading-snug text-white/90">{b.subtitle}</p> : null}
-              </div>
-            </BannerLink>
-          </li>
+      <LoopSlider
+        label="Featured collections"
+        slides={banners.map((b, i) => (
+          <BannerLink key={i} banner={b} className="group relative isolate flex aspect-[4/3] max-h-98.5 items-end overflow-hidden rounded-xl sm:aspect-[856/493]">
+            <ContentImage imageKey={b.imageKey} alt={b.imageAlt} index={i + 1} sizes="(min-width: 1140px) 684px, (min-width: 768px) 60vw, 85vw" className="-z-10 transition-transform duration-700 group-hover:scale-[1.03]" />
+            <div className={cn(scrim, "-z-10")} />
+            <div className="max-w-xl p-6 text-white sm:p-7">
+              <h2 className="font-display text-2xl font-semibold tracking-[-0.02em] sm:text-[2.125rem]">{b.title}</h2>
+              {b.subtitle ? <p className="mt-2 max-w-sm text-[0.9375rem] leading-snug text-white/90">{b.subtitle}</p> : null}
+            </div>
+          </BannerLink>
         ))}
-      </Carousel>
+      />
     </div>
   );
 }
@@ -295,6 +295,7 @@ export function CategoryTabs({ lead, accent, tabs }: { lead: string; accent: str
     <section className="bg-white pt-10 pb-6 lg:pt-14">
       <div className={container}>
         <TabbedProducts
+          autoAdvanceMs={5000}
           heading={<GradientHeading lead={lead} accent={accent} breakLine />}
           tabs={tabs.map((t) => ({
             key: t.slug,
@@ -467,7 +468,10 @@ export function SplitShowcase({
   return (
     <section className="grid grid-cols-1 bg-[#f5f5f5] lg:grid-cols-2">
       <div className="relative h-72 overflow-hidden bg-[#f2efec] sm:h-[28rem] lg:sticky lg:top-0 lg:h-screen">
-        {imageKey ? <ContentImage imageKey={imageKey} alt={imageAlt} index={index} /> : null}
+        {/* next/image `fill` needs a relative/absolute/fixed parent; the outer box turns sticky on lg. */}
+        <div className="relative size-full">
+          {imageKey ? <ContentImage imageKey={imageKey} alt={imageAlt} index={index} /> : null}
+        </div>
       </div>
       <div className="px-4 py-14 sm:px-8 lg:px-20 lg:py-16">
         <div className="mx-auto max-w-[35rem] text-center">

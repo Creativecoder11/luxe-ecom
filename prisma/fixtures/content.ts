@@ -29,7 +29,7 @@ export async function seedHomepageSamples(actor: StaffActor) {
     "sale.tags": "Beauty, Fashion, Gadgets",
     "sale.ctaLabel": "Shop now",
     "sale.href": "/shop",
-    marquee: "Everyday Essentials\nStyle That Lasts\nSmart Tech, Better Living",
+    marquee: "Better Living\nEveryday Essentials\nStyle That Lasts\nSmart Tech",
   };
   const get = (name: string) => fields[name] ?? "";
   for (const section of ["general", "featured", "statement", "sale", "footer"] as const) {

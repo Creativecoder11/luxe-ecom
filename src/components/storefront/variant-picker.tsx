@@ -139,7 +139,7 @@ export function VariantPicker({ axes, variants, currency, productId, slug, title
               name="quantity"
               defaultValue="1"
               disabled={!variant || soldOut}
-              className="h-12 rounded-full border border-border-strong bg-surface px-4 text-sm"
+              className="select-chevron h-12 rounded-full border border-border-strong bg-surface bg-position-[right_1rem_center] pr-10 pl-4 text-sm transition-colors hover:border-foreground/40 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {Array.from({ length: Math.max(1, maxQuantity) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
             </select>

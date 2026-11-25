@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: 2026-10-12 · Current gate: **Gate 3 complete, awaiting review** · Next: Gate 4 (order management: confirm → pack → ship → deliver, manual Facebook/phone orders, invoices)
+Last updated: 2026-11-25 · Current gate: **Gates 4 and 5 built, not yet accepted**: their integration suites have been run against the disposable test database but did not execute (setup timed out; 0 of 24 tests ran). Next: make the remote test run complete, then Gate 6 (couriers manual + messaging outbox)
 
 Legend: ✅ implemented and tested · 🟡 partial · 🧱 shell (layout only, clearly labelled) · ⏳ planned · ⛔ blocked (external dependency) · 💤 deferred (later release)
 
@@ -92,6 +92,41 @@ Legend: ✅ implemented and tested · 🟡 partial · 🧱 shell (layout only, c
 | Dashboard from real records: sales/orders/AOV with like-for-like deltas, estimated gross profit, customers, cart abandonment, repeat purchase, revenue per customer, orders by channel, new customers, revenue vs gross profit by year, order status, monthly sales by channel, suppliers/products/brands/categories/stock cards, top categories and products (D-036) | ✅ | integration (figures equal sums over seeded orders; zeros before any sale; permission) + E2E |
 | Conversion rate, net profit, product ratings | ⛔ shown as "not tracked" until analytics, expenses and reviews exist | |
 
+## Gate 4: Order management, returns, payments, invoices 🟡 (built; DB-backed tests did not execute: setup timeout, see "Integration run")
+| Item | Status | Evidence |
+|---|---|---|
+| Order state machine with stock/payment side effects, guarded against concurrent changes (D-039) | ✅ | unit `order-transitions.test.ts`; integration `oms.test.ts` written, not run |
+| Manual courier tracking (courier + code required to ship, correctable), workflow timestamps | ✅ | integration (written) |
+| Internal order notes, bulk status change, customer cancel before confirmation | ✅ | integration (written) |
+| Manual Facebook/phone orders: server prices, reservations, phone dedup, duplicate warning, idempotent (WP4.2) | ✅ | integration (written) |
+| COD collection/remittance separate from delivery, payments ledger (D-040) | ✅ | unit + integration (written) |
+| Returns/RMA: request (staff/customer), approve/reject, receive, inspect, restock resaleable only, refund/credit (D-041) | ✅ | unit `returns-rules.test.ts`; integration (written) |
+| Invoices (sequential, append-only snapshot, printable) and credit notes (D-042) | ✅ | unit `invoice-snapshot.test.ts`; integration (written) |
+| Product discounts and product video (D-043) | ✅ | unit `product-discount-video.test.ts` |
+| Channels page (honest connection state) | ✅ | build |
+| Customer: cancel, return request, My returns | ✅ | build |
+| Address book (WP4.5) | ⏳ not built: checkout still prefills from the last order | |
+| Confirmation call queue page | ⏳ Gate 5 (with call logs); use the Pending filter | |
+| Packing slip, invoice PDF file | ⏳ printable invoice page only | |
+| Reservation expiry for unconfirmed orders | ⏳ needs the job worker (Gate 6) | |
+| Settings UI for the return window | ⏳ `business_settings.returnWindowDays` (default 7) | |
+
+## Gate 5: CRM and call center 🟡 (built; acceptance not yet verified: `crm.test.ts` did not execute)
+Scope (ROADMAP WP5.1–5.3, MVP 9, FR-CRM-01/02, SRS §9). Gaps resolved by decision: D-044 to D-048.
+
+| Item | Status | Evidence |
+|---|---|---|
+| WP5.1 Customer 360: list/search (masked without `customers.pii`), profile, stats, merged timeline (orders, status, returns, notes, calls, tickets, tasks, leads, consent) | ✅ | unit `crm-rules.test.ts` (timeline); read-only smoke test on the shared DB (12 customers); integration `crm.test.ts` written, not run |
+| Tags, notes, extra identities (phone/email/Facebook) unique per business (no duplicate customers) | ✅ | unit (normalization); integration (written) |
+| Consent per channel/purpose, opt-in marketing, append-only consent log; customer self-service in profile | ✅ | integration (written) |
+| WP5.2 Leads NEW→CONTACTED→QUALIFIED→WON/LOST, phone dedup, won → one customer, assignment | ✅ | unit; integration (written) |
+| Follow-up tasks with assignee, due date, in-app due/overdue reminders, links to customer/lead/order/ticket | ✅ | unit; integration (written) |
+| WP5.3 Support tickets (staff + customer), SLA first response, internal notes, reopen on customer reply, assignment | ✅ | unit; integration (written, includes IDOR) |
+| Call logs with dispositions, append-only, linked to customer by phone; CALL_BACK creates a follow-up | ✅ | unit; integration (written) |
+| Confirmation-call queue integrated with Gate 4 (confirm via call, retry spacing, escalation, no auto-cancel) | ✅ | unit; read-only smoke test (3 pending orders queued) |
+| **MVP 9** (agent assigns follow-up, opens ticket, logs call; masking; customer IDOR) | ⏳ **not accepted**: covered by `tests/integration/crm.test.ts`, which has not been run (no disposable database) | |
+| Not in scope (not documented for Gate 5): duplicate merge, customer CSV export (Gate 7 reports), per-assignee record scoping, dialer, SMS/email reminders (Gate 6) | 💤 | |
+
 ## Release 1 modules
 | Module | Gate | Status |
 |---|---|---|
@@ -99,8 +134,8 @@ Legend: ✅ implemented and tested · 🟡 partial · 🧱 shell (layout only, c
 | Catalog: categories, attributes, products, variants, media, import/export | 2 | ✅ (collections ⏳ Gate 7, S3 ⛔) |
 | Inventory ledger, reservations, purchasing | 3 | ✅ |
 | Cart, wishlist, coupons, COD checkout | 3 | ✅ |
-| OMS, manual Facebook/phone orders, returns, invoices, payments | 4 | ⏳ |
-| CRM, tickets, call logs | 5 | ⏳ |
+| OMS, manual Facebook/phone orders, returns, invoices, payments | 4 | 🟡 built; address book ⏳; DB-backed tests pending |
+| CRM, tickets, call logs | 5 | 🟡 built; MVP 9 pending the integration run |
 | Couriers (manual) and messaging outbox | 6 | ⏳ (live providers ⛔ until credentials exist) |
 | Dashboard, reports, CMS, finance register | 7 | 🟡 dashboard + homepage CMS done; reports, pages/blog, finance ⏳ |
 | Security and release audit, staging, backups | 8 | ⏳ |
@@ -155,3 +190,48 @@ Problems found and fixed during Gate 3:
 2. **Product editor N+1 queries**: category templates were resolved one query at a time. They now take 2 queries resolved in memory, with an equivalence test.
 3. Account-to-guest-order linking by phone was designed out (D-033).
 4. Several E2E runs failed only while macOS background services pushed the load average above 100 (up to 179). Event-loop monitoring showed 2–5.5 s OS-level stalls. On a calm machine the suite passes with 1 and 2 workers. The expectation timeout was raised to 15 s.
+
+## Verification log (Gate 4, 2026-11-25, Windows 10, Node 22.12, Supabase Postgres)
+| Command | Result |
+|---|---|
+| `next typegen && tsc --noEmit` | ✅ pass |
+| `eslint --max-warnings=0` | ✅ pass, 0 warnings |
+| Unit tests | ✅ 203/204 (49 new). The failure is the existing `password.test.ts` event-loop timing check, which fails on this Windows machine with or without Gate 4 (timer granularity about 15.6 ms vs a 5 ms interval; 10 Node processes running) |
+| `next build` (with `DB_POOL_MAX=1` while `next dev` was running) | ✅ pass; new routes are real pages (not placeholders) |
+| `prisma migrate diff` database → schema after deploy | ✅ empty (no drift) |
+| Read-only smoke test of the new services against the shared database | ✅ 5 returns, 11 orders, payments, channels and variants read correctly |
+| Integration tests (`tests/integration/oms.test.ts`, 14 tests) | ⛔ **not verified**: run 2026-11-25 against the disposable test project (see "Integration run" below); the file's `beforeAll` setup timed out at 120 s, so all 14 tests were skipped: 0 passed, 0 failed |
+| E2E | ⛔ not run (same reason) |
+
+Audit findings (2026-11-25):
+1. **Schema drift (critical, fixed):** two applied migrations had not been committed; see D-038. Backup of the affected tables: `db-backup-before-gate4/` (scratchpad, outside the repo).
+2. A single shared remote database is used for development: running the integration/E2E suites needs a separate local `TEST_DATABASE_URL`.
+3. `next build` exhausts Supabase session-mode connections (15) when `next dev` is running; use `DB_POOL_MAX=1` for builds or the transaction pooler.
+4. `.env.example` was deleted in the working tree; restored from git (placeholders only) with a note on the test database.
+
+## Verification log (Gate 5, 2026-11-25, Windows 10, Node 22.12, Supabase Postgres)
+| Command | Result |
+|---|---|
+| Migration `20261125100000_gate5_crm_support` | ✅ new tables only (no DROP, no change to existing columns), applied with `prisma migrate deploy`; database → schema diff empty afterwards |
+| `next typegen && tsc --noEmit` / `eslint --max-warnings=0` | ✅ / ✅ |
+| Unit tests | ✅ 237/238 (15 new CRM rule tests + registry). The failure is the existing Windows-only `password.test.ts` timing check |
+| `next build` (`DB_POOL_MAX=1`) | ✅ 10 new routes built as real pages |
+| Read-only smoke test on the shared DB | ✅ 12 Customer 360 views and 60 timeline events loaded; masking verified (finance role sees `01932••••22`); confirmation queue lists the 3 pending orders |
+| Integration `tests/integration/crm.test.ts` (10 tests, incl. MVP 9) | ⛔ **not verified**: run 2026-11-25 against the disposable test project; `beforeAll` setup timed out at 120 s, so all 10 tests were skipped: 0 passed, 0 failed. **MVP 9 is not yet demonstrated.** |
+| E2E | ⛔ not run (needs `E2E_DATABASE_URL`, a separate `*_e2e` database; the Playwright web server also calls `pnpm`, which is not installed here) |
+
+## Integration run (2026-11-25, disposable Supabase test project)
+Setup: `TEST_DATABASE_URL` points at database `luxe_ecom_test` in a **separate Supabase project** (different project ref and region from `DATABASE_URL`). `tests/support/test-db-guard.ts` refuses any other target: the name must end in `_test`, it must not be the same server and database as `DATABASE_URL`, and it must be a different Supabase project. It is checked by `prepare-test-db.ts`, by `integration-setup.ts`, and by `resetDatabase()` via `current_database()`. All 11 migrations applied with `prisma migrate deploy`; database → schema diff empty. A read-only snapshot of the development database (migrations, users, customers, orders, products, audit logs, tables) was identical before and after.
+
+Clean run (one process, files serial via `--no-file-parallelism`, 16:00–16:17, JSON report):
+
+| File | Result |
+|---|---|
+| foundation | ✅ 5/5 passed |
+| identity | ✅ 16/16 passed |
+| oms (Gate 4) | ⛔ 14 skipped: `beforeAll` timed out (120 s) |
+| crm (Gate 5) | ⛔ 10 skipped: `beforeAll` timed out (120 s) |
+| catalog, catalog-csv, commerce, content-reports | ⛔ 52 skipped: `beforeAll` timed out (120 s) |
+| **Total** | 97 tests: **21 passed, 0 failed, 76 skipped**; npm exit code 1 |
+
+Cause: each query to the test project takes about 260 ms (it is in ap-southeast-2; dev is about 115 ms), and the shared setup (`resetDatabase` + `createBusiness` + catalog seed) is hundreds of sequential queries. These are timeouts, not assertion failures. An earlier attempt was discarded because two runs overlapped on the same database. Fixes made on the way: Vitest 5 ignores `fileParallelism` inside a project (now passed on the CLI), timeouts raised, and the `pnpm` dependency was removed from `prepare-test-db.ts`.

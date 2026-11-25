@@ -54,9 +54,10 @@ export async function StorefrontFooter() {
     <>
       {marquee.length ? (
         <div className="overflow-hidden border-t border-black/15 bg-white py-6" aria-label={marquee.join(" · ")} role="marquee">
-          <div className="flex w-max animate-[marquee_40s_linear_infinite] gap-32 pr-32 motion-reduce:animate-none" aria-hidden="true">
+          {/* Gap between copies equals the gap between phrases, so the loop seam looks like any other gap. */}
+          <div className="flex w-max animate-[marquee_40s_linear_infinite] gap-16 pr-16 motion-reduce:animate-none sm:gap-20 sm:pr-20" aria-hidden="true">
             {[0, 1].map((copy) => (
-              <div key={copy} className="flex shrink-0 gap-32">
+              <div key={copy} className="flex shrink-0 gap-16 sm:gap-20">
                 {marquee.map((phrase, i) => (
                   <span key={`${copy}-${i}`} className="font-display text-3xl font-medium tracking-[-0.02em] whitespace-nowrap text-[#111] sm:text-[2.625rem]">
                     {phrase}
@@ -68,7 +69,7 @@ export async function StorefrontFooter() {
         </div>
       ) : null}
       <footer className="mt-auto bg-[#111] text-white">
-        <div className="mx-auto grid max-w-[90rem] gap-12 px-4 py-14 sm:px-8 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.45fr] lg:px-28">
+        <div className="mx-auto grid max-w-[90rem] gap-12 px-4 py-14 sm:px-8 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.45fr] lg:px-20">
           <Column title="Quick links" links={[...quickLinks]} />
           <Column title="Collections" links={categories.slice(0, 8).map((c) => ({ label: c.name, href: `/categories/${c.slug}` }))} />
           <Column title={popular.title} links={popular.items.map((p) => ({ label: p.title, href: `/products/${p.slug}` }))} />

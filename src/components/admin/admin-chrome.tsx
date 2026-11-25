@@ -197,9 +197,9 @@ export interface QuickAction {
 
 function UserMenu({ user }: { user: AdminUser }) {
   return (
-    <details className="group relative">
+    <details className="group/menu relative">
       <summary
-        className="flex cursor-pointer list-none items-center gap-2.5 rounded-full py-1 pr-1 pl-2 hover:bg-[#f2f4f7] [&::-webkit-details-marker]:hidden"
+        className="flex cursor-pointer list-none items-center gap-2.5 rounded-full py-1 pr-2 pl-2 hover:bg-[#f2f4f7] [&::-webkit-details-marker]:hidden"
         aria-label={`Account menu for ${user.name}`}
       >
         <span className="hidden text-right leading-tight md:block">
@@ -209,6 +209,7 @@ function UserMenu({ user }: { user: AdminUser }) {
         <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-br from-[#ffd6a8] to-[#f79a5c] text-sm font-bold text-[#5a2a07]">
           {user.name.slice(0, 1).toUpperCase()}
         </span>
+        <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/menu:rotate-180" aria-hidden="true" />
       </summary>
       <div className="absolute right-0 z-40 mt-2 w-60 rounded-xl border border-border bg-surface p-1.5 shadow-raised">
         <p className="truncate px-2.5 py-2 text-xs text-muted-foreground">{user.email}</p>

@@ -37,12 +37,13 @@ For a real environment create the first owner with `pnpm bootstrap:owner --email
 | `pnpm db:migrate` / `db:deploy` / `db:seed` / `db:studio` | Prisma |
 | `pnpm db:seed:catalog` | Sample multi-category catalog through the real services (dev/E2E only) |
 | `pnpm bootstrap:owner` | Production-safe first-owner creation |
+| `pnpm staff:promote --email x --role store_admin` | Make an existing account staff (sets `kind`, adds the `staff_members` row, signs them out, writes an audit log). Don't edit `users.kind` by hand in Supabase or Prisma Studio: staff sign-in also needs an active `staff_members` row with a role. Staff sign in at `/admin/login`, customers at `/login` |
 
 ## Environment variables
 | Name | Required | Notes |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL connection string |
-| `TEST_DATABASE_URL` | for integration tests | must differ from `DATABASE_URL` and end in `_test` |
+| `TEST_DATABASE_URL` | for integration tests | a disposable database the suite **truncates**. Its name must end in `_test`, and for Supabase it must be in a separate project from `DATABASE_URL` (checked by `tests/support/test-db-guard.ts`). With Supabase, create it once in the test project (`CREATE DATABASE luxe_ecom_test`) and use the session pooler URL with `/luxe_ecom_test` |
 | `APP_ENV` | no (development) | `development`, `test`, `staging` or `production` |
 | `APP_URL` | no | must be https when `APP_ENV=production` |
 | `LOG_LEVEL` | no (info) | pino level |

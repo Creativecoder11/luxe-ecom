@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -89,8 +90,10 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
                   <Td className="max-w-md text-xs">
                     {row.reason ? <p className="mb-1">Reason: {row.reason}</p> : null}
                     {row.before || row.after ? (
-                      <details>
-                        <summary className="cursor-pointer text-muted-foreground">Changes</summary>
+                      <details className="group/changes">
+                        <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                          Changes <ChevronDown className="size-3.5 transition-transform group-open/changes:rotate-180" aria-hidden="true" />
+                        </summary>
                         <pre className="mt-2 max-h-64 overflow-auto rounded bg-surface-muted p-2 text-[0.6875rem]">
                           {JSON.stringify({ before: row.before, after: row.after }, null, 2)}
                         </pre>

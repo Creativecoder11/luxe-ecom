@@ -14,7 +14,7 @@
     "lint": "eslint --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run --project unit",
-    "test:integration": "tsx scripts/prepare-test-db.ts && vitest run --project integration",
+    "test:integration": "tsx scripts/prepare-test-db.ts && vitest run --project integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "db:generate": "prisma generate",
@@ -24,6 +24,7 @@
     "db:studio": "prisma studio",
     "postinstall": "prisma generate",
     "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
+    "staff:promote": "tsx scripts/promote-staff.ts",
     "db:seed:catalog": "tsx --conditions=react-server prisma/seed-catalog.ts"
   },
   "dependencies": {

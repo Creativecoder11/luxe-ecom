@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, FileText, Plus, Search, SquarePen, Trash2, TrendingDown, TrendingUp, Truck, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Eye, FileText, Plus, Search, TrendingDown, TrendingUp, Truck, X } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -15,6 +15,7 @@ import { requireStaff } from "@/modules/identity/session";
 import { ADMIN_ORDERS_PAGE_SIZE, ADMIN_ORDERS_PAGE_SIZES, listAdminOrders, type AdminOrderFilters, type AdminOrderSort, type CustomerSuccessRate } from "@/modules/orders/admin-orders";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE, PAYMENT_STATUS_LABEL } from "@/modules/orders/labels";
 import { OrderFilterForm, OrderSelection, PrintButton } from "./orders-client";
+import { BULK_FORM_ID, BulkStatusControls } from "./order-forms";
 
 export const metadata: Metadata = { title: "Orders" };
 
@@ -32,7 +33,9 @@ const PAYMENT_SHORT: Record<string, { label: string; className: string }> = {
 const STATUS_SHORT: Record<string, string> = { PENDING_CONFIRMATION: "Pending", OUT_FOR_DELIVERY: "Out for delivery", DELIVERY_FAILED: "Failed", RETURN_REQUESTED: "Return req.", RETURN_APPROVED: "Return ok", PARTIALLY_RETURNED: "Part. returned" };
 
 const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" });
-const GATE_4 = "Arrives with order management (Gate 4)";
+const COURIER_GATE = "Courier integration arrives with provider credentials (Gate 6)";
+/** Statuses offered in the bulk bar: simple steps that need no extra details (shipping needs a tracking code). */
+const BULK_STATUSES = ["CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"];
 
 function first(v: string | string[] | undefined) {
   return (Array.isArray(v) ? v[0] : v)?.trim() || undefined;
@@ -148,9 +151,9 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
           ) : null}
           <PrintButton />
           {can(actor, "orders.create") ? (
-            <button type="button" disabled title={GATE_4} className={buttonVariants({ size: "sm" })}>
+            <Link href="/admin/orders/new" className={buttonVariants({ size: "sm" })}>
               <Plus aria-hidden="true" /> New Order
-            </button>
+            </Link>
           ) : null}
         </div>
       </div>
@@ -190,7 +193,7 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
               {Object.keys(ORDER_STATUS_LABEL).map((s) => <option key={s} value={s}>{ORDER_STATUS_LABEL[s]}</option>)}
             </Select>
           </label>
-          <label className="flex items-center gap-2 text-muted-foreground" title="Courier integration arrives in Gate 5">
+          <label className="flex items-center gap-2 text-muted-foreground" title={COURIER_GATE}>
             Courier
             <Select disabled defaultValue="" className="h-9 w-32">
               <option value="">All couriers</option>
@@ -216,10 +219,8 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
         <OrderSelection
           actions={
             <>
-              <button type="button" disabled title={GATE_4} className={disabledButton}>Bulk Action <ChevronDown aria-hidden="true" /></button>
-              <button type="button" disabled title={GATE_4} className={disabledButton}><Zap aria-hidden="true" /> Change Status</button>
-              <button type="button" disabled title="Courier integration arrives in Gate 5" className={disabledButton}><Truck aria-hidden="true" /> Assign Courier</button>
-              <button type="button" disabled title={GATE_4} className={disabledButton}><Trash2 aria-hidden="true" /> Delete</button>
+              {can(actor, "orders.update") ? <BulkStatusControls statuses={BULK_STATUSES.filter((s) => s !== "CANCELLED" || can(actor, "orders.cancel"))} /> : null}
+              <button type="button" disabled title={COURIER_GATE} className={disabledButton}><Truck aria-hidden="true" /> Assign Courier</button>
             </>
           }
           aside={
@@ -259,7 +260,7 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
                   const payment = PAYMENT_SHORT[o.paymentStatus] ?? { label: o.paymentStatus, className: "text-muted-foreground" };
                   return (
                     <Tr key={o.id}>
-                      <Td className="print:hidden"><Checkbox name="orderIds" value={o.id} aria-label={`Select order ${o.number}`} /></Td>
+                      <Td className="print:hidden"><Checkbox name="orderIds" form={BULK_FORM_ID} value={o.id} aria-label={`Select order ${o.number}`} /></Td>
                       <Td>
                         <Link href={`/admin/orders/${o.id}`} className="text-[13px] font-medium whitespace-nowrap tabular-nums hover:underline">{o.number}</Link>
                       </Td>
@@ -273,7 +274,13 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
                         </div>
                       </Td>
                       <Td><Badge tone={ORDER_STATUS_TONE[o.status] ?? "neutral"} title={ORDER_STATUS_LABEL[o.status]}>{STATUS_SHORT[o.status] ?? ORDER_STATUS_LABEL[o.status]}</Badge></Td>
-                      <Td><span className="rounded-md bg-surface-muted px-2.5 py-1 text-xs whitespace-nowrap text-muted-foreground">Unassigned</span></Td>
+                      <Td>
+                        {o.courierName ? (
+                          <span className="block max-w-32 truncate text-xs" title={`${o.courierName} · ${o.trackingCode ?? ""}`}>{o.courierName}<span className="block font-mono text-muted-foreground">{o.trackingCode}</span></span>
+                        ) : (
+                          <span className="rounded-md bg-surface-muted px-2.5 py-1 text-xs whitespace-nowrap text-muted-foreground">Unassigned</span>
+                        )}
+                      </Td>
                       <Td className="whitespace-nowrap">
                         <p className="font-semibold tabular-nums">{formatMoney(o.totalMinor, o.currency, { showDecimals: o.totalMinor % 100 !== 0 })}</p>
                         <p className={cn("text-xs font-medium", payment.className)} title={PAYMENT_STATUS_LABEL[o.paymentStatus]}>{payment.label}</p>
@@ -285,11 +292,12 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
                       <Td><SuccessRate data={o.successRate} /></Td>
                       <Td className="print:hidden">
                         <div className="flex items-center justify-center gap-0.5">
-                          <button type="button" disabled title={GATE_4} aria-label="Edit order" className={cn(iconButton, "bg-surface-muted text-foreground disabled:opacity-40")}><SquarePen aria-hidden="true" /></button>
-                          <Link href={`/admin/orders/${o.id}`} title="View order" aria-label="View order details" className={cn(iconButton, "bg-info-soft text-info hover:opacity-80")}><Eye aria-hidden="true" /></Link>
-                          <button type="button" disabled title={GATE_4} aria-label="Download invoice" className={cn(iconButton, "bg-surface-muted text-foreground disabled:opacity-40")}><Download aria-hidden="true" /></button>
-                          <button type="button" disabled title={GATE_4} aria-label="Packing slip" className={cn(iconButton, "bg-surface-muted text-foreground disabled:opacity-40")}><FileText aria-hidden="true" /></button>
-                          <button type="button" disabled title={GATE_4} aria-label="Delete order" className={cn(iconButton, "bg-danger-soft text-danger disabled:opacity-40")}><Trash2 aria-hidden="true" /></button>
+                          <Link href={`/admin/orders/${o.id}`} title="View and update order" aria-label={`Open order ${o.number}`} className={cn(iconButton, "bg-info-soft text-info hover:opacity-80")}><Eye aria-hidden="true" /></Link>
+                          {o.invoice ? (
+                            <Link href={`/admin/invoices/${o.invoice.id}`} title="Invoice" aria-label={`Invoice for ${o.number}`} className={cn(iconButton, "bg-surface-muted text-foreground hover:opacity-80")}><FileText aria-hidden="true" /></Link>
+                          ) : (
+                            <span title="No invoice issued yet" className={cn(iconButton, "bg-surface-muted text-foreground opacity-40")}><FileText aria-hidden="true" /><span className="sr-only">No invoice yet</span></span>
+                          )}
                         </div>
                       </Td>
                     </Tr>

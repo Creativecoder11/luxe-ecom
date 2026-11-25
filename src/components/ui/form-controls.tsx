@@ -20,7 +20,7 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cn(controlBase, "h-10 appearance-auto pr-8", className)} {...props}>
+    <select className={cn(controlBase, "select-chevron h-10 pr-9 enabled:hover:border-foreground/35", className)} {...props}>
       {children}
     </select>
   );

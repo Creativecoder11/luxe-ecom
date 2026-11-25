@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, ArrowUp, Award, Boxes, ChevronDown, LayoutGrid, Minus, PackageX, Truck, Users } from "lucide-react";
+import { ArrowRight, Award, Boxes, LayoutGrid, PackageX, Truck } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
@@ -6,8 +6,11 @@ import { BarChart } from "@/components/admin/charts/bar-chart";
 import { NEUTRAL_COLOR, SERIES_COLORS } from "@/components/admin/charts/palette";
 import { DonutChart } from "@/components/admin/charts/donut-chart";
 import { LineChart } from "@/components/admin/charts/line-chart";
+import { Sparkline } from "@/components/admin/charts/sparkline";
+import { DeltaChip, KpiCard } from "@/components/admin/kpi-card";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
+import { Badge, Card } from "@/components/ui/display";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils/cn";
 import { can, type StaffActor } from "@/modules/identity/actor";
@@ -22,9 +25,9 @@ import {
   getTopCategories,
   getTopProducts,
   getYearlyTotals,
-  type Delta,
 } from "@/modules/reports/dashboard";
-import { MONTH_LABELS, parseRange, RANGE_KEYS, RANGE_LABEL, type RangeKey } from "@/modules/reports/definitions";
+import { MONTH_LABELS, parseRange, RANGE_LABEL, type RangeKey } from "@/modules/reports/definitions";
+import { RangeTabs } from "./range-tabs";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -32,70 +35,62 @@ type Params = Record<string, string | string[] | undefined>;
 const money = (minor: number) => formatMoney(minor, "BDT");
 const count = (n: number) => new Intl.NumberFormat("en-IN").format(n);
 
-function RangeMenu({ param, value, params, tone = "light" }: { param: string; value: RangeKey; params: Params; tone?: "light" | "dark" }) {
-  // Plain links in a <details> menu: works without JavaScript and keeps the other cards' ranges.
-  const href = (range: RangeKey) => {
-    const sp = new URLSearchParams();
-    for (const [k, v] of Object.entries(params)) if (typeof v === "string") sp.set(k, v);
-    sp.set(param, range);
-    return `/admin?${sp.toString()}`;
-  };
+/** States which period a widget covers; the range itself is chosen once, in the page header. */
+function PeriodBadge({ range }: { range: RangeKey }) {
+  return <Badge>{RANGE_LABEL[range]}</Badge>;
+}
+
+type AttentionTone = "warning" | "danger";
+
+function AttentionItem({ href, label, value, tone }: { href: string; label: string; value: number; tone: AttentionTone }) {
+  const active = value > 0;
   return (
-    <details className="relative">
-      <summary
-        className={cn(
-          "flex h-8 cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium [&::-webkit-details-marker]:hidden",
-          tone === "dark" ? "border-white/30 text-white hover:bg-white/10" : "border-border text-[#344054] hover:bg-surface-muted",
-        )}
-      >
-        {RANGE_LABEL[value]} <ChevronDown className="size-3.5" aria-hidden="true" />
-      </summary>
-      <ul className="absolute right-0 z-20 mt-1 w-32 rounded-lg border border-border bg-surface p-1 shadow-raised">
-        {RANGE_KEYS.map((r) => (
-          <li key={r}>
-            <Link href={href(r)} scroll={false} aria-current={r === value ? "true" : undefined} className={cn("block rounded-md px-2.5 py-1.5 text-xs hover:bg-surface-muted", r === value && "font-semibold text-[#1570ef]")}>
-              {RANGE_LABEL[r]}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </details>
+    <Link
+      href={href}
+      className={cn(
+        "flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm transition-colors",
+        !active && "border-border bg-surface text-muted-foreground hover:border-border-strong",
+        active && tone === "warning" && "border-warning/25 bg-warning-soft text-warning hover:border-warning/50",
+        active && tone === "danger" && "border-danger/25 bg-danger-soft text-danger hover:border-danger/50",
+      )}
+    >
+      <span className="font-medium">{label}</span>
+      <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
+        {count(value)}
+        <ArrowRight className="size-4" aria-hidden="true" />
+      </span>
+    </Link>
+  );
+}
+
+function NeedsAttention({ awaiting, outOfStock, lowStock }: { awaiting: number; outOfStock: number; lowStock: number }) {
+  return (
+    <section aria-labelledby="attention-heading" className="mb-6">
+      <h2 id="attention-heading" className="mb-2 font-sans text-sm font-medium tracking-normal text-muted-foreground">
+        Needs attention
+      </h2>
+      {awaiting + outOfStock + lowStock === 0 ? (
+        <p className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-muted-foreground">Nothing needs attention right now.</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <AttentionItem href="/admin/orders?status=PENDING_CONFIRMATION" label="Awaiting confirmation" value={awaiting} tone="warning" />
+          <AttentionItem href="/admin/inventory?filter=out" label="Out of stock" value={outOfStock} tone="danger" />
+          <AttentionItem href="/admin/inventory?filter=low" label="Low stock" value={lowStock} tone="warning" />
+        </div>
+      )}
+    </section>
   );
 }
 
 function DashCard({ title, action, children, className }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn("min-w-0 rounded-2xl border border-border bg-surface p-5 shadow-card", className)} aria-label={title}>
+    <Card className={cn("min-w-0 p-5", className)}>
       <div className="mb-3 flex items-start justify-between gap-3">
-        <h2 className="font-sans text-sm font-medium tracking-normal text-[#344054]">{title}</h2>
+        <h2 className="font-sans text-sm font-medium tracking-normal text-muted-foreground">{title}</h2>
         {action}
       </div>
       {children}
-    </section>
-  );
-}
-
-function DeltaPill({ delta, tone = "light" }: { delta: Delta; tone?: "light" | "dark" }) {
-  if (delta.percent === null) {
-    return <span className={cn("text-xs", tone === "dark" ? "text-white/75" : "text-muted-foreground")}>No earlier data to compare</span>;
-  }
-  const up = delta.percent > 0;
-  const flat = delta.percent === 0;
-  const Icon = flat ? Minus : up ? ArrowUp : ArrowDown;
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
-      <span
-        className={cn(
-          "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold",
-          tone === "dark" ? "bg-white/90 text-[#101828]" : flat ? "bg-surface-muted text-muted-foreground" : up ? "bg-success-soft text-success" : "bg-danger-soft text-danger",
-        )}
-      >
-        <Icon className="size-3" aria-hidden="true" />
-        {Math.abs(delta.percent)}%
-        <span className="sr-only">{flat ? "no change" : up ? "increase" : "decrease"}</span>
-      </span>
-      <span className={tone === "dark" ? "text-white/80" : "text-muted-foreground"}>{delta.label}</span>
-    </span>
+    </Card>
   );
 }
 
@@ -156,25 +151,22 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
     );
   }
   const params = await searchParams;
-  const ranges = {
-    kpi: parseRange(params.kpi, "month"),
-    customers: parseRange(params.customers, "month"),
-    channel: parseRange(params.channel, "month"),
-    status: parseRange(params.status, "month"),
-    cats: parseRange(params.cats, "month"),
-    prods: parseRange(params.prods, "month"),
-  };
-  const [sales, customers, trends, years, channels, status, catalog, topCategories, topProducts] = await Promise.all([
-    getSalesSummary(actor, ranges.kpi),
-    getCustomerSummary(actor, ranges.customers),
+  // One range for every widget (header control). Charts with a fixed period say so in their title.
+  const range = parseRange(params.range, "month");
+  const [sales, customers, trends, years, channels, status, allTimeStatus, catalog, topCategories, topProducts] = await Promise.all([
+    getSalesSummary(actor, range),
+    getCustomerSummary(actor, range),
     getMonthlyTrends(actor),
     getYearlyTotals(actor),
-    getOrdersByChannel(actor, ranges.channel),
-    getOrderStatusSummary(actor, ranges.status),
+    getOrdersByChannel(actor, range),
+    getOrderStatusSummary(actor, range),
+    // "Needs attention" counts every pending order, however old, not just this period's.
+    range === "all" ? null : getOrderStatusSummary(actor, "all"),
     getCatalogCounts(actor),
-    getTopCategories(actor, ranges.cats),
-    getTopProducts(actor, ranges.prods),
+    getTopCategories(actor, range),
+    getTopProducts(actor, range),
   ]);
+  const awaiting = (allTimeStatus ?? status).awaiting;
   const monthLabels = trends.map((t) => MONTH_LABELS[t.month]!);
   const yearRevenue = trends.reduce((s, t) => s + t.websiteMinor + t.otherMinor, 0);
   const channelTotal = channels.reduce((s, c) => s + c.orders, 0);
@@ -182,61 +174,54 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
 
   return (
     <>
-      <h1 className="sr-only">Dashboard</h1>
-      <p className="mb-4 text-xs text-muted-foreground">
-        Figures are computed from your orders, customers, catalog and stock. Sales exclude drafts and cancelled orders; times are Bangladesh time.
-      </p>
+      <AdminPageHeader
+        title="Dashboard"
+        description="Computed from your orders, customers, catalog and stock. Sales exclude drafts and cancelled orders; times are Bangladesh time."
+        actions={<RangeTabs value={range} />}
+      />
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,14rem)_minmax(0,14rem)_minmax(0,14rem)_minmax(0,1fr)]">
-        <section aria-label="Sales" className="flex min-w-0 flex-col overflow-hidden rounded-2xl bg-[#101828] text-white shadow-card">
-          <div className="flex items-center justify-between px-4 pt-3 pb-1">
-            <span className="text-xs text-white/70">Sales</span>
-            <RangeMenu param="kpi" value={ranges.kpi} params={params} tone="dark" />
-          </div>
-          <div className="rounded-2xl bg-gradient-to-br from-[#4ade80] to-[#22c55e] px-4 py-3 text-[#052e16]">
-            <h2 className="font-sans text-xs font-medium tracking-normal">Gross sales</h2>
-            <p className="font-display text-xl font-bold">{money(sales.revenue.value)}</p>
-            <DeltaPill delta={sales.revenue.delta} tone="dark" />
-          </div>
-          <div className="-mt-3 rounded-2xl bg-gradient-to-br from-[#2e90fa] to-[#1570ef] px-4 pt-6 pb-3">
-            <h2 className="font-sans text-xs font-medium tracking-normal">Total orders</h2>
-            <p className="font-display text-xl font-bold">{count(sales.orders.value)}</p>
-            <DeltaPill delta={sales.orders.delta} tone="dark" />
-          </div>
-          <div className="-mt-3 flex-1 rounded-b-2xl px-4 pt-6 pb-4">
-            <h2 className="font-sans text-xs font-medium tracking-normal">Average order value</h2>
-            <p className="font-display text-xl font-bold">{money(sales.aov.value)}</p>
-            <DeltaPill delta={sales.aov.delta} tone="dark" />
-          </div>
-        </section>
+      <NeedsAttention awaiting={awaiting} outOfStock={catalog.stock.outOfStock} lowStock={catalog.stock.lowStock} />
 
-        <DashCard title="Conversion & profit">
-          <h3 className="text-xs text-muted-foreground">Conversion rate</h3>
-          <NotTracked>Not tracked yet: needs storefront visit analytics.</NotTracked>
-          <h3 className="mt-4 text-xs text-muted-foreground">Estimated gross profit ({RANGE_LABEL[ranges.kpi].toLowerCase()})</h3>
-          <p className="font-display text-lg font-bold">{money(sales.grossProfit.value)}</p>
-          <DeltaPill delta={sales.grossProfit.delta} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard
+          label="Gross sales"
+          value={money(sales.revenue.value)}
+          delta={sales.revenue.delta}
+          sparkline={<Sparkline values={trends.map((t) => t.websiteMinor + t.otherMinor)} label="Gross sales by month this year" />}
+          definition={`${RANGE_LABEL[range]} · excludes drafts and cancelled orders`}
+        />
+        <KpiCard label="Orders" value={count(sales.orders.value)} delta={sales.orders.delta} definition={`${RANGE_LABEL[range]} · all channels`} />
+        <KpiCard label="Average order value" value={money(sales.aov.value)} delta={sales.aov.delta} definition={`${RANGE_LABEL[range]} · gross sales ÷ orders`} />
+        <KpiCard
+          label="Customers"
+          value={count(customers.total)}
+          sparkline={<Sparkline values={trends.map((t) => t.newCustomers)} label="New customers by month this year" />}
+          definition="All customer accounts · bars: new customers per month this year"
+        />
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <DashCard title="Estimated gross profit" action={<PeriodBadge range={range} />}>
+          <p className="font-display text-2xl font-bold tabular-nums">{money(sales.grossProfit.value)}</p>
+          <div className="mt-2">
+            <DeltaChip delta={sales.grossProfit.delta} />
+          </div>
           {sales.grossProfit.uncostedLines > 0 ? (
-            <p className="mt-1 text-[0.6875rem] text-warning">
-              {sales.grossProfit.uncostedLines} order line{sales.grossProfit.uncostedLines === 1 ? "" : "s"} without a cost price excluded.
+            <p className="mt-3 text-xs text-warning">
+              {count(sales.grossProfit.uncostedLines)} order line{sales.grossProfit.uncostedLines === 1 ? "" : "s"} without a cost price excluded.
             </p>
           ) : null}
-          <h3 className="mt-4 text-xs text-muted-foreground">Net profit</h3>
-          <NotTracked>Needs expense tracking (Finance).</NotTracked>
           {canSeeFinance ? (
-            <Link href="/admin/finance" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold underline-offset-4 hover:underline">
-              View financial report <ArrowRight className="size-3.5" aria-hidden="true" />
+            <Link href="/admin/finance" className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+              View financial report <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           ) : null}
         </DashCard>
 
-        <DashCard title="Customers" action={<RangeMenu param="customers" value={ranges.customers} params={params} />}>
-          <Users className="mb-1 size-5 text-[#1570ef]" aria-hidden="true" />
-          <h3 className="text-xs text-muted-foreground">Total customers</h3>
-          <p className="font-display text-lg font-bold">{count(customers.total)}</p>
-          <h3 className="mt-3 text-xs text-muted-foreground">Top customers</h3>
+        <DashCard title="Customer insights" action={<PeriodBadge range={range} />}>
+          <h3 className="text-sm text-muted-foreground">Top customers</h3>
           {customers.top.length ? (
-            <div className="mt-1 flex">
+            <div className="mt-1.5 flex">
               {customers.top.map((c) => (
                 <Initials key={c.id} name={c.name} title={`${c.name}: ${money(c.spentMinor)} across ${c.orders} order${c.orders === 1 ? "" : "s"}`} />
               ))}
@@ -244,11 +229,18 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           ) : (
             <NotTracked>No orders in this period.</NotTracked>
           )}
-          <h3 className="mt-3 text-xs text-muted-foreground">Cart abandonment</h3>
-          <p className="font-display text-lg font-bold">{customers.cartAbandonmentPercent === null ? "—" : `${customers.cartAbandonmentPercent}%`}</p>
-          <p className="text-[0.6875rem] text-muted-foreground">Carts idle 1h+ vs website orders</p>
-          <h3 className="mt-3 text-xs text-muted-foreground">Repeat purchase (all time)</h3>
-          <p className="font-display text-lg font-bold">{customers.repeatPurchasePercent === null ? "—" : `${customers.repeatPurchasePercent}%`}</p>
+          <dl className="mt-4 grid grid-cols-2 gap-4">
+            <div>
+              <dt className="text-sm text-muted-foreground">Cart abandonment</dt>
+              <dd className="font-display text-xl font-bold tabular-nums">{customers.cartAbandonmentPercent === null ? "—" : `${customers.cartAbandonmentPercent}%`}</dd>
+              <dd className="text-xs text-subtle-foreground">Carts idle 1h+ vs website orders</dd>
+            </div>
+            <div>
+              <dt className="text-sm text-muted-foreground">Repeat purchase</dt>
+              <dd className="font-display text-xl font-bold tabular-nums">{customers.repeatPurchasePercent === null ? "—" : `${customers.repeatPurchasePercent}%`}</dd>
+              <dd className="text-xs text-subtle-foreground">All time</dd>
+            </div>
+          </dl>
         </DashCard>
 
         <DashCard title="Average revenue per customer · this year" className="md:col-span-2 xl:col-span-1">
@@ -262,9 +254,9 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <DashCard title="Orders by channel" action={<RangeMenu param="channel" value={ranges.channel} params={params} />}>
+        <DashCard title="Orders by channel" action={<PeriodBadge range={range} />}>
           <p className="-mt-2 mb-2 font-display text-2xl font-bold">
-            {count(channelTotal)} <span className="text-sm font-medium text-muted-foreground">{RANGE_LABEL[ranges.channel]}</span>
+            {count(channelTotal)}
           </p>
           <BarChart title="Orders by channel" labels={channels.map((c) => c.label)} format="count" series={[{ key: "orders", label: "Orders", color: SERIES_COLORS[0], values: channels.map((c) => c.orders) }]} />
         </DashCard>
@@ -290,7 +282,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <DashCard title="Order status" action={<RangeMenu param="status" value={ranges.status} params={params} />}>
+        <DashCard title="Order status" action={<PeriodBadge range={range} />}>
           <DonutChart
             title="Orders by status"
             centerLabel="Total orders"
@@ -403,7 +395,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <DashCard title="Top performing categories" action={<RangeMenu param="cats" value={ranges.cats} params={params} />}>
+        <DashCard title="Top performing categories" action={<PeriodBadge range={range} />}>
           <table className="w-full text-left text-xs">
             <thead className="text-muted-foreground">
               <tr className="border-b border-border">
@@ -433,7 +425,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
             </tbody>
           </table>
         </DashCard>
-        <DashCard title="Top selling products" className="lg:col-span-2" action={<RangeMenu param="prods" value={ranges.prods} params={params} />}>
+        <DashCard title="Top selling products" className="lg:col-span-2" action={<PeriodBadge range={range} />}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[32rem] text-left text-xs">
               <thead className="text-muted-foreground">

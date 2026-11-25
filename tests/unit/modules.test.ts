@@ -20,7 +20,7 @@ describe("module registry", () => {
   it("only claims modules that are genuinely implemented", () => {
     // Update this list deliberately when a module is implemented and covered by tests.
     const claimed = adminModules.filter((m) => m.status === "implemented" || m.status === "tested");
-    expect(claimed.map((m) => m.key).sort()).toEqual(["attributes", "audit-logs", "brands", "categories", "coupons", "inventory", "products", "purchasing", "staff"]);
+    expect(claimed.map((m) => m.key).sort()).toEqual(["attributes", "audit-logs", "brands", "categories", "confirmations", "coupons", "crm", "inventory", "invoices", "leads", "omnichannel", "orders", "payments", "products", "purchasing", "returns", "staff", "support", "tasks"]);
   });
 
   it("guards every module with a real permission", () => {
@@ -34,12 +34,12 @@ describe("module registry", () => {
 });
 
 describe("isKnownShellPath", () => {
-  it.each(["/admin", "/admin/", "/admin/orders", "/admin/login", "/admin/staff/roles/abc", "/admin/catalog/products", "/admin/catalog/products/import", "/admin/catalog/products/abc123", "/account", "/account/orders", "/account/orders/ORD-261012-0001", "/shop"])(
+  it.each(["/admin", "/admin/", "/admin/orders", "/admin/login", "/admin/staff/roles/abc", "/admin/catalog/products", "/admin/catalog/products/import", "/admin/catalog/products/abc123", "/account", "/account/orders", "/account/orders/ORD-261012-0001", "/admin/returns/123", "/admin/orders/new", "/admin/invoices/abc", "/account/returns", "/admin/crm/customers/abc", "/admin/crm/leads", "/admin/crm/tasks", "/admin/support/abc", "/admin/support/calls", "/admin/orders/confirmations", "/account/support", "/account/support/TKT-000001", "/shop"])(
     "allows %s",
     (path) => expect(isKnownShellPath(path)).toBe(true),
   );
 
-  it.each(["/admin/pos", "/admin/hr", "/admin/nope", "/admin/returns/123", "/admin/catalog", "/admin/catalog/brandsx", "/account/nope", "/account/returns/x"])(
+  it.each(["/admin/pos", "/admin/hr", "/admin/nope", "/admin/returnsx", "/admin/catalog", "/admin/catalog/brandsx", "/account/nope", "/account/addresses/x", "/admin/crm", "/admin/crm/nope"])(
     "rejects %s",
     (path) => expect(isKnownShellPath(path)).toBe(false),
   );

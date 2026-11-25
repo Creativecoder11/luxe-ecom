@@ -14,6 +14,7 @@ import { isWishlisted } from "@/modules/cart/wishlist.service";
 import { getNewestProducts, getSitemapEntries, getStorefrontProduct, type StorefrontProduct } from "@/modules/catalog/storefront";
 import { getCustomerUser } from "@/modules/identity/session";
 import { getVariantStock } from "@/modules/inventory/storefront-stock";
+import { formatMoney } from "@/lib/money";
 
 /**
  * Known products are prerendered at build and served from the CDN (ISR); catalog edits expire them via
@@ -91,7 +92,7 @@ async function Related({ product }: { product: StorefrontProduct }) {
   const items = await getNewestProducts(4, product.id, category);
   if (items.length === 0) return null;
   return (
-    <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8" aria-labelledby="related-heading">
+    <section className="mx-auto max-w-7xl px-4 py-14 sm:px-0" aria-labelledby="related-heading">
       <h2 id="related-heading" className="mb-6 text-2xl font-bold">You may also like</h2>
       <ProductGrid items={items} currency={product.currency} />
     </section>
@@ -106,7 +107,7 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd(product)).replace(/</g, "\\u003c") }} />
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-0">
         <nav aria-label="Breadcrumb" className="text-xs text-muted-foreground">
           <ol className="flex flex-wrap gap-1.5">
             <li><Link href="/shop" className="hover:text-foreground">Shop</Link></li>
@@ -150,6 +151,13 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
               </Link>
             ) : null}
             <h1 className="mt-2 text-3xl leading-tight font-bold sm:text-4xl">{product.title}</h1>
+            {product.discount ? (
+              <p className="mt-2">
+                <span className="rounded-md bg-danger px-2 py-0.5 text-xs font-semibold text-white">
+                  {product.discount.kind === "percent" ? `${product.discount.percent}% off` : `${formatMoney(product.discount.amountMinor, product.currency)} off`}
+                </span>
+              </p>
+            ) : null}
             <div className="mt-6">
               <Suspense fallback={<Skeleton className="h-56 w-full rounded-xl" />}>
                 <PurchasePanel product={product} />
@@ -174,6 +182,23 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
               <section className="mt-8" aria-labelledby="description-heading">
                 <h2 id="description-heading" className="text-lg font-semibold">Description</h2>
                 <div className="mt-3 space-y-3 text-sm leading-relaxed whitespace-pre-line text-muted-foreground">{product.description}</div>
+              </section>
+            ) : null}
+
+            {product.video ? (
+              <section className="mt-8" aria-labelledby="video-heading">
+                <h2 id="video-heading" className="text-lg font-semibold">Video</h2>
+                <div className="mt-3 aspect-video overflow-hidden rounded-xl border border-border bg-surface-sunken">
+                  <iframe
+                    src={product.video.embedUrl}
+                    title={`${product.title} video`}
+                    className="size-full"
+                    loading="lazy"
+                    allow="encrypted-media; picture-in-picture; fullscreen"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                  />
+                </div>
               </section>
             ) : null}
 

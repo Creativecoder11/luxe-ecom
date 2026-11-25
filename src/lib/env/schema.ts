@@ -12,6 +12,8 @@ export const serverEnvSchema = z
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
     DATABASE_URL: postgresUrl,
     TEST_DATABASE_URL: postgresUrl.optional(),
+    /** Max connections per process. Unset: 3 during `next build` (one pool per worker), 10 otherwise. */
+    DB_POOL_MAX: z.coerce.number().int().min(1).optional(),
     SHELL_PREVIEW: z.stringbool().default(false),
     AUTH_SECRET: z.string().min(32, "must be at least 32 characters (generate with: openssl rand -base64 32)"),
     /** Email delivery provider. "none" means unconfigured: nothing is ever reported as sent. */

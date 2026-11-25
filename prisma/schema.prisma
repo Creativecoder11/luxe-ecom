@@ -52,6 +52,15 @@ model Business {
   content        StorefrontContent?
   contentMedia   ContentMedia[]
   subscribers    NewsletterSubscriber[]
+  returns        ReturnRequest[]
+  invoices       Invoice[]
+  creditNotes    CreditNote[]
+  customerTags   CustomerTag[]
+  identities     CustomerIdentity[]
+  leads          Lead[]
+  tasks          FollowUpTask[]
+  tickets        SupportTicket[]
+  callLogs       CallLog[]
 
   @@map("businesses")
 }
@@ -71,6 +80,8 @@ model BusinessSettings {
   codMaxOrderMinor      Int?
   /// Default reorder level for variants without their own threshold.
   lowStockThreshold     Int      @default(5)
+  /// Days after delivery in which a customer may request a return (Gate 4).
+  returnWindowDays      Int      @default(7)
   updatedAt             DateTime @updatedAt
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -170,11 +181,16 @@ model User {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
-  sessions    Session[]
-  accounts    Account[]
-  staffMember StaffMember?
-  customer    Customer?
-  wishlist    WishlistItem[]
+  sessions        Session[]
+  accounts        Account[]
+  staffMember     StaffMember?
+  customer        Customer?
+  wishlist        WishlistItem[]
+  // Gate 5: work assigned to this staff member; tickets this account raised.
+  assignedTasks   FollowUpTask[]  @relation("TaskAssignee")
+  assignedLeads   Lead[]          @relation("LeadAssignee")
+  assignedTickets SupportTicket[] @relation("TicketAssignee")
+  raisedTickets   SupportTicket[] @relation("TicketRequester")
 
   @@index([kind, createdAt])
   @@map("users")
@@ -380,12 +396,13 @@ model Category {
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
-  business          Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  parent            Category?           @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children          Category[]          @relation("CategoryTree")
-  attributes        CategoryAttribute[]
-  primaryProducts   Product[]           @relation("PrimaryCategory")
-  productCategories ProductCategory[]
+  business                 Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  parent                   Category?           @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children                 Category[]          @relation("CategoryTree")
+  attributes               CategoryAttribute[]
+  primaryProducts          Product[]           @relation("PrimaryCategory")
+  productCategories        ProductCategory[]
+  frequentlyBoughtProducts Product[]           @relation("FrequentlyBoughtCategory")
 
   @@unique([businessId, slug])
   @@index([businessId, parentId, sortOrder])
@@ -484,15 +501,45 @@ model Product {
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
-  business        Business                @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  brand           Brand?                  @relation(fields: [brandId], references: [id], onDelete: Restrict)
-  primaryCategory Category                @relation("PrimaryCategory", fields: [primaryCategoryId], references: [id], onDelete: Restrict)
-  taxClass        TaxClass?               @relation(fields: [taxClassId], references: [id], onDelete: Restrict)
-  categories      ProductCategory[]
-  attributeValues ProductAttributeValue[]
-  variants        ProductVariant[]
-  media           ProductMedia[]
-  wishlistedBy    WishlistItem[]
+  // Merchandising fields (added to the database before migration 20261125060000 recorded them).
+  /// Product discount on every variant's retail price (src/modules/catalog/discount.ts):
+  /// PERCENT → discountValue in basis points (1000 = 10%); FLAT → discountValue in minor units.
+  discountType               DiscountType?
+  discountValue              Int                  @default(0)
+  /// Optional window (inclusive start, exclusive end); null means open-ended.
+  discountStartsAt           DateTime?
+  discountEndsAt             DateTime?
+  /// Product video shown on the product page (src/modules/catalog/video.ts validates the URL).
+  videoProvider              VideoProvider?
+  videoUrl                   String?
+  shortDescription           String               @default("")
+  tags                       String[]             @default([])
+  unit                       String               @default("Pc")
+  minPurchaseQty             Int                  @default(1)
+  shippingDays               Int?
+  clubPoints                 Int                  @default(0)
+  codEnabled                 Boolean              @default(true)
+  isFeatured                 Boolean              @default(false)
+  isTodaysDeal               Boolean              @default(false)
+  isRefundable               Boolean              @default(true)
+  stockDisplay               StockDisplay         @default(QUANTITY)
+  externalUrl                String?
+  externalButtonText         String?
+  frequentlyBoughtMode       FrequentlyBoughtMode @default(PRODUCTS)
+  frequentlyBoughtCategoryId String?
+
+  business                 Business                  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  brand                    Brand?                    @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  primaryCategory          Category                  @relation("PrimaryCategory", fields: [primaryCategoryId], references: [id], onDelete: Restrict)
+  taxClass                 TaxClass?                 @relation(fields: [taxClassId], references: [id], onDelete: Restrict)
+  categories               ProductCategory[]
+  attributeValues          ProductAttributeValue[]
+  variants                 ProductVariant[]
+  media                    ProductMedia[]
+  wishlistedBy             WishlistItem[]
+  frequentlyBoughtCategory Category?                 @relation("FrequentlyBoughtCategory", fields: [frequentlyBoughtCategoryId], references: [id], onDelete: SetNull)
+  frequentlyBought         ProductFrequentlyBought[] @relation("FrequentlyBoughtSource")
+  frequentlyBoughtWith     ProductFrequentlyBought[] @relation("FrequentlyBoughtRelated")
 
   @@unique([businessId, slug])
   @@index([businessId, status, publishedAt])
@@ -627,24 +674,69 @@ model VariantPrice {
 }
 
 model ProductMedia {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   productId  String
   variantId  String?
   /// Key in the storage driver; never a user-supplied path.
-  storageKey String   @unique
+  storageKey String    @unique
   mimeType   String
   sizeBytes  Int
   width      Int?
   height     Int?
   alt        String?
-  sortOrder  Int      @default(0)
-  createdAt  DateTime @default(now())
+  sortOrder  Int       @default(0)
+  kind       MediaKind @default(GALLERY)
+  createdAt  DateTime  @default(now())
 
   product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
-  @@index([productId, sortOrder])
+  @@index([productId, kind, sortOrder])
   @@map("product_media")
+}
+
+enum MediaKind {
+  THUMBNAIL
+  GALLERY
+  VARIANT
+  META_IMAGE
+  SPEC_PDF
+}
+
+enum DiscountType {
+  FLAT
+  PERCENT
+}
+
+enum VideoProvider {
+  YOUTUBE
+  VIMEO
+  DAILYMOTION
+}
+
+enum StockDisplay {
+  QUANTITY
+  TEXT
+  HIDDEN
+}
+
+enum FrequentlyBoughtMode {
+  PRODUCTS
+  CATEGORY
+}
+
+/// Hand-picked "frequently bought together" products.
+model ProductFrequentlyBought {
+  productId        String
+  relatedProductId String
+  sortOrder        Int    @default(0)
+
+  product        Product @relation("FrequentlyBoughtSource", fields: [productId], references: [id], onDelete: Cascade)
+  relatedProduct Product @relation("FrequentlyBoughtRelated", fields: [relatedProductId], references: [id], onDelete: Cascade)
+
+  @@id([productId, relatedProductId])
+  @@index([relatedProductId])
+  @@map("product_frequently_bought")
 }
 
 // ---------------------------------------------------------------------------
@@ -913,11 +1005,21 @@ model Customer {
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
-  business          Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  business          Business                @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  user              User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
   addresses         CustomerAddress[]
   orders            Order[]
   couponRedemptions CouponRedemption[]
+  // Gate 5 CRM
+  tags              CustomerTagAssignment[]
+  notes             CustomerNote[]
+  identities        CustomerIdentity[]
+  consents          CustomerConsent[]
+  consentLogs       ConsentLog[]
+  leads             Lead[]
+  tasks             FollowUpTask[]
+  tickets           SupportTicket[]
+  calls             CallLog[]
 
   @@unique([businessId, phoneE164])
   @@index([businessId, createdAt])
@@ -1121,6 +1223,15 @@ model Order {
   placedAt         DateTime      @default(now())
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
+  /// Workflow timestamps, set by src/modules/orders/order-workflow.ts.
+  confirmedAt      DateTime?
+  shippedAt        DateTime?
+  deliveredAt      DateTime?
+  cancelledAt      DateTime?
+  cancelReason     String?
+  /// Manual courier tracking (live courier APIs arrive with credentials, Gate 6/9).
+  courierName      String?
+  trackingCode     String?
 
   business         Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
   customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -1129,6 +1240,12 @@ model Order {
   payments         Payment[]
   reservations     StockReservation[]
   couponRedemption CouponRedemption?
+  notes            OrderNote[]
+  returns          ReturnRequest[]
+  invoice          Invoice?
+  calls            CallLog[]
+  tickets          SupportTicket[]
+  tasks            FollowUpTask[]
 
   @@unique([businessId, number])
   @@index([businessId, status, createdAt])
@@ -1156,12 +1273,29 @@ model OrderItem {
   /// Unit cost snapshot for gross-profit reporting (D-016); set at order time from the moving average.
   unitCostMinor      Int?
 
-  order   Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  order       Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  returnItems ReturnItem[]
 
   @@index([orderId])
   @@index([variantId])
   @@map("order_items")
+}
+
+/// Internal staff notes on an order (FR-ORD-03). Never shown to the customer.
+model OrderNote {
+  id         String   @id @default(cuid())
+  orderId    String
+  authorId   String?
+  /// Display name at the time of writing (null for notes written before Gate 4 shipped).
+  authorName String?
+  body       String
+  createdAt  DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@map("order_notes")
 }
 
 model OrderStatusHistory {
@@ -1187,13 +1321,491 @@ model Payment {
   status      PaymentStatus
   amountMinor Int
   collectedAt DateTime?
+  /// When the courier/collector handed the cash to the business (COD remittance).
+  remittedAt  DateTime?
+  /// Remittance or collection reference (courier statement number, receipt…).
+  reference   String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
+  @@index([status])
   @@map("payments")
+}
+
+// ---------------------------------------------------------------------------
+// CRM and call center (Gate 5, FR-CRM-01/02). Customers stay one record per normalized phone
+// (customers table); everything below hangs off that record. The customer timeline is assembled
+// from these tables plus orders, status history and returns (no duplicated interaction rows).
+// ---------------------------------------------------------------------------
+
+model CustomerTag {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  /// One of the design-system badge tones (neutral, info, success, warning, danger).
+  tone       String   @default("neutral")
+  createdAt  DateTime @default(now())
+
+  business    Business                @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  assignments CustomerTagAssignment[]
+
+  @@unique([businessId, name])
+  @@map("customer_tags")
+}
+
+model CustomerTagAssignment {
+  customerId String
+  tagId      String
+  createdAt  DateTime @default(now())
+
+  customer Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  tag      CustomerTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, tagId])
+  @@index([tagId])
+  @@map("customer_tag_assignments")
+}
+
+model CustomerNote {
+  id         String   @id @default(cuid())
+  customerId String
+  authorId   String?
+  authorName String
+  body       String
+  createdAt  DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@map("customer_notes")
+}
+
+enum IdentityType {
+  PHONE
+  EMAIL
+  FACEBOOK
+}
+
+/// Extra ways to recognise a customer (second phone, email, Facebook profile). Unique per
+/// business, so one identity can never point at two customers (FR-CRM-01 dedup).
+model CustomerIdentity {
+  id         String       @id @default(cuid())
+  businessId String
+  customerId String
+  type       IdentityType
+  /// Normalized: E.164 phone, lower-case email, Facebook profile as entered (trimmed, lower-case).
+  value      String
+  verified   Boolean      @default(false)
+  createdAt  DateTime     @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, type, value])
+  @@index([customerId])
+  @@map("customer_identities")
+}
+
+enum ConsentChannel {
+  SMS
+  EMAIL
+  PHONE
+}
+
+enum ConsentPurpose {
+  TRANSACTIONAL
+  MARKETING
+}
+
+/// Current consent per channel and purpose. No row = not granted for marketing (opt-in).
+model CustomerConsent {
+  customerId String
+  channel    ConsentChannel
+  purpose    ConsentPurpose
+  granted    Boolean
+  source     String
+  updatedAt  DateTime       @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, channel, purpose])
+  @@map("customer_consents")
+}
+
+/// Append-only history of every consent change (who, when, from where).
+model ConsentLog {
+  id         String         @id @default(cuid())
+  customerId String
+  channel    ConsentChannel
+  purpose    ConsentPurpose
+  granted    Boolean
+  source     String
+  actorType  ActorKind
+  actorId    String?
+  createdAt  DateTime       @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@map("consent_logs")
+}
+
+enum LeadStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  WON
+  LOST
+}
+
+enum LeadSource {
+  FACEBOOK
+  PHONE
+  WEBSITE
+  WALK_IN
+  REFERRAL
+  OTHER
+}
+
+/// An inquiry from someone who may not have ordered yet (SRS §9 lead lifecycle).
+model Lead {
+  id          String     @id @default(cuid())
+  businessId  String
+  /// "LEAD-000001"
+  number      String
+  name        String
+  phoneE164   String?
+  email       String?
+  source      LeadSource
+  interest    String
+  stage       LeadStage  @default(NEW)
+  lostReason  String?
+  /// Set when the phone matches an existing customer, or when the lead is won.
+  customerId  String?
+  assigneeId  String?
+  createdById String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  closedAt    DateTime?
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  assignee User?          @relation("LeadAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  tasks    FollowUpTask[]
+  calls    CallLog[]
+
+  @@unique([businessId, number])
+  @@index([businessId, stage, createdAt])
+  @@index([assigneeId, stage])
+  @@map("leads")
+}
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+/// Follow-up task assigned to a staff member, optionally about a customer, lead, order or ticket.
+model FollowUpTask {
+  id          String     @id @default(cuid())
+  businessId  String
+  title       String
+  notes       String?
+  dueAt       DateTime
+  status      TaskStatus @default(OPEN)
+  assigneeId  String
+  customerId  String?
+  leadId      String?
+  orderId     String?
+  ticketId    String?
+  createdById String?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  assignee User           @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
+  customer Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  lead     Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  order    Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  ticket   SupportTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, status, dueAt])
+  @@index([assigneeId, status, dueAt])
+  @@index([customerId])
+  @@map("follow_up_tasks")
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TicketCategory {
+  ORDER
+  DELIVERY
+  RETURN
+  PAYMENT
+  PRODUCT
+  ACCOUNT
+  OTHER
+}
+
+enum TicketChannel {
+  WEB
+  PHONE
+  FACEBOOK
+  EMAIL
+  IN_PERSON
+}
+
+model SupportTicket {
+  id              String         @id @default(cuid())
+  businessId      String
+  /// "TKT-000001"
+  number          String
+  subject         String
+  category        TicketCategory
+  priority        TicketPriority @default(NORMAL)
+  status          TicketStatus   @default(OPEN)
+  channel         TicketChannel
+  /// The customer record (null for an account that has no customer record yet, D-033).
+  customerId      String?
+  /// The account that raised it from /account/support.
+  requesterUserId String?
+  orderId         String?
+  assigneeId      String?
+  createdById     String?
+  /// SLA: first staff reply due by (from the priority, D-044).
+  slaDueAt        DateTime
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  closedAt        DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  business  Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer  Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  requester User?            @relation("TicketRequester", fields: [requesterUserId], references: [id], onDelete: SetNull)
+  order     Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  assignee  User?            @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  messages  SupportMessage[]
+  tasks     FollowUpTask[]
+  calls     CallLog[]
+
+  @@unique([businessId, number])
+  @@index([businessId, status, slaDueAt])
+  @@index([assigneeId, status])
+  @@index([customerId, createdAt])
+  @@index([requesterUserId, createdAt])
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id         String    @id @default(cuid())
+  ticketId   String
+  authorType ActorKind
+  authorId   String?
+  authorName String
+  body       String
+  /// Internal notes are visible to staff only.
+  internal   Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
+}
+
+enum CallDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CallDisposition {
+  CONFIRMED
+  NO_ANSWER
+  BUSY
+  SWITCHED_OFF
+  WRONG_NUMBER
+  CALL_BACK
+  CANCEL_REQUESTED
+  RESOLVED
+  INFO_GIVEN
+  OTHER
+}
+
+/// Manual call log (no dialer integration until a voice provider exists). Append-only.
+model CallLog {
+  id              String          @id @default(cuid())
+  businessId      String
+  phoneE164       String
+  direction       CallDirection
+  disposition     CallDisposition
+  summary         String?
+  durationSeconds Int?
+  /// For CALL_BACK: when to call again (a follow-up task is created).
+  callbackAt      DateTime?
+  customerId      String?
+  orderId         String?
+  ticketId        String?
+  leadId          String?
+  agentId         String?
+  agentName       String
+  createdAt       DateTime        @default(now())
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  order    Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  ticket   SupportTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  lead     Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([customerId, createdAt])
+  @@map("call_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Returns / RMA (Gate 4, FR-ORD-03). REQUESTED → APPROVED → RECEIVED → COMPLETED
+// (or REJECTED). Stock is restocked only for items inspected as RESALEABLE (MVP 7).
+// The base table existed before migration 20261125060000 recorded it.
+// ---------------------------------------------------------------------------
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  RECEIVED
+  COMPLETED
+}
+
+enum ReturnCondition {
+  RESALEABLE
+  DAMAGED
+  MISSING
+}
+
+enum ReturnResolution {
+  REFUND
+  STORE_CREDIT
+  EXCHANGE
+  NO_REFUND
+}
+
+model ReturnRequest {
+  id             String            @id @default(cuid())
+  /// Backfilled from the order for returns created before Gate 4.
+  businessId     String
+  /// "RMA-000001", sequential per business.
+  number         String
+  orderId        String
+  status         ReturnStatus      @default(REQUESTED)
+  reason         String
+  requestedBy    ActorKind
+  requestedById  String?
+  /// Staff decision / inspection note.
+  resolutionNote String?
+  resolution     ReturnResolution?
+  /// Amount refunded or credited (minor units); null until completed.
+  refundMinor    Int?
+  decidedById    String?
+  decidedAt      DateTime?
+  receivedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  closedAt       DateTime?
+
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  items      ReturnItem[]
+  creditNote CreditNote?
+
+  @@unique([businessId, number])
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@index([businessId, status, createdAt])
+  @@map("return_requests")
+}
+
+model ReturnItem {
+  id          String           @id @default(cuid())
+  returnId    String
+  orderItemId String
+  quantity    Int
+  /// Set at inspection.
+  condition   ReturnCondition?
+  /// True when the units went back into sellable stock (RETURN_RESTOCK movement).
+  restock     Boolean          @default(false)
+
+  returnRequest ReturnRequest @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItem     OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([returnId, orderItemId])
+  @@index([orderItemId])
+  @@map("return_items")
+}
+
+// ---------------------------------------------------------------------------
+// Invoices and credit notes (Gate 4, FR-INVOC-01). Numbers are sequential per business
+// and immutable; rows are append-only (database trigger). The invoice snapshot copies the
+// order lines, totals and seller identity at issue time (src/modules/invoices/snapshot.ts).
+// ---------------------------------------------------------------------------
+
+model Invoice {
+  id         String   @id @default(cuid())
+  businessId String
+  orderId    String   @unique
+  /// "INV-000001"
+  number     String
+  issuedAt   DateTime @default(now())
+  issuedById String?
+  snapshot   Json
+  totalMinor Int
+
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  creditNotes CreditNote[]
+
+  @@unique([businessId, number])
+  @@index([businessId, issuedAt])
+  @@map("invoices")
+}
+
+model CreditNote {
+  id          String   @id @default(cuid())
+  businessId  String
+  /// "CN-000001"
+  number      String
+  invoiceId   String
+  returnId    String?  @unique
+  amountMinor Int
+  reason      String
+  issuedById  String?
+  issuedAt    DateTime @default(now())
+
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  invoice       Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  returnRequest ReturnRequest? @relation(fields: [returnId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, number])
+  @@index([invoiceId])
+  @@map("credit_notes")
 }
 
 enum ReservationStatus {

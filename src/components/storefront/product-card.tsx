@@ -57,7 +57,8 @@ export function ProductImage({ src, alt, className }: { src?: string | null; alt
 export function Swatches({ swatches, className }: { swatches?: { label: string; hex: string }[]; className?: string }) {
   if (!swatches?.length) return null;
   return (
-    <ul className={cn("flex items-center gap-2", className)} aria-label={`Colours: ${swatches.map((s) => s.label).join(", ")}`}>
+    // pb-1/pl-0.75 leave room for the 3px ring + offset, which carousel tracks (overflow hidden) would clip.
+    <ul className={cn("flex items-center gap-2 pb-1 pl-0.75", className)} aria-label={`Colours: ${swatches.map((s) => s.label).join(", ")}`}>
       {swatches.map((s) => (
         <li key={s.label} title={s.label} className="size-3.5 rounded-full ring-1 ring-black/15 ring-offset-2 ring-offset-transparent" style={{ backgroundColor: s.hex }} />
       ))}

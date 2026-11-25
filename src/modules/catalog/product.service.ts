@@ -10,6 +10,8 @@ import { assertCan, type StaffActor } from "@/modules/identity/actor";
 import { validateProductAttributes, type AttributeDefinitionLike } from "./attributes";
 import { resolveCategoryAttributes } from "./category.service";
 import { RETAIL_PRICE_LIST } from "./defaults";
+import { validateDiscount } from "./discount";
+import { parseVideo, VIDEO_PROVIDER_LABEL } from "./video";
 import { buildVariantCombinations, combinationKey, findDuplicateSku, normalizeSku, type AxisSelection } from "./variants";
 
 type Tx = Prisma.TransactionClient;
@@ -39,6 +41,14 @@ export const productInputSchema = z.object({
   returnPolicyNote: z.string().trim().max(500).optional().default(""),
   seoTitle: z.string().trim().max(70).optional().default(""),
   seoDescription: z.string().trim().max(160).optional().default(""),
+  /** Product discount: "" (none), PERCENT (value is a percentage, e.g. "10" or "12.5") or FLAT (value in ৳). */
+  discountType: z.enum(["", "PERCENT", "FLAT"]).optional().default(""),
+  discountValue: z.string().trim().max(20).optional().default(""),
+  /** datetime-local strings in business time (Asia/Dhaka); empty = open-ended. */
+  discountStartsAt: z.string().trim().max(20).optional().default(""),
+  discountEndsAt: z.string().trim().max(20).optional().default(""),
+  videoProvider: z.enum(["", "YOUTUBE", "VIMEO", "DAILYMOTION"]).optional().default(""),
+  videoUrl: z.string().trim().max(500).optional().default(""),
   attributes: z.record(z.string(), z.union([z.string(), z.array(z.string())])).default({}),
   axes: z.array(z.object({ attributeId: z.string(), optionIds: z.array(z.string()) })).max(3).default([]),
   variants: z.array(variantInputSchema).min(1, "Add at least one variant").max(100),
@@ -82,8 +92,57 @@ interface PreparedVariant {
   position: number;
 }
 
+interface PreparedDiscount {
+  discountType: "PERCENT" | "FLAT" | null;
+  discountValue: number;
+  discountStartsAt: Date | null;
+  discountEndsAt: Date | null;
+}
+
+/** "2026-11-25T18:00" typed in the business time zone (Asia/Dhaka, UTC+6, no DST). */
+export function parseBusinessDateTime(value: string): Date | null | "invalid" {
+  if (!value) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return "invalid";
+  const date = new Date(`${value}:00+06:00`);
+  return Number.isNaN(date.getTime()) ? "invalid" : date;
+}
+
+/** Parses the discount fields; percent "12.5" → 1250 basis points, flat "50" → 5000 minor units. */
+function prepareDiscount(input: z.output<typeof productInputSchema>, errors: Record<string, string>): PreparedDiscount {
+  const startsAt = parseBusinessDateTime(input.discountStartsAt);
+  const endsAt = parseBusinessDateTime(input.discountEndsAt);
+  if (startsAt === "invalid") errors.discountStartsAt = "Enter a valid date and time";
+  if (endsAt === "invalid") errors.discountEndsAt = "Enter a valid date and time";
+  if (!input.discountType) return { discountType: null, discountValue: 0, discountStartsAt: null, discountEndsAt: null };
+  let value: number | null = null;
+  if (input.discountType === "PERCENT") {
+    value = /^\d{1,3}(\.\d{1,2})?$/.test(input.discountValue) ? Math.round(Number(input.discountValue) * 100) : null;
+    if (value === null && input.discountValue) errors.discountValue = "Enter a percentage like 10 or 12.5";
+  } else {
+    value = input.discountValue ? parseMajorToMinor(input.discountValue) : null;
+    if (value === null && input.discountValue) errors.discountValue = "Enter an amount like 50 or 49.50";
+  }
+  const start = startsAt instanceof Date ? startsAt : null;
+  const end = endsAt instanceof Date ? endsAt : null;
+  if (!errors.discountValue) Object.assign(errors, validateDiscount({ type: input.discountType, value, startsAt: start, endsAt: end }));
+  return { discountType: input.discountType, discountValue: value ?? 0, discountStartsAt: start, discountEndsAt: end };
+}
+
+/** Accepts only a link that parses for the chosen provider (the storefront embeds the parsed id). */
+function prepareVideo(input: z.output<typeof productInputSchema>, errors: Record<string, string>): PreparedProduct["video"] {
+  if (!input.videoUrl) return { videoProvider: null, videoUrl: null };
+  if (!input.videoProvider) {
+    errors.videoProvider = "Choose the video provider";
+    return { videoProvider: null, videoUrl: null };
+  }
+  if (!parseVideo(input.videoProvider, input.videoUrl)) errors.videoUrl = `Paste a ${VIDEO_PROVIDER_LABEL[input.videoProvider]} video link`;
+  return { videoProvider: input.videoProvider, videoUrl: input.videoUrl };
+}
+
 interface PreparedProduct {
   input: z.output<typeof productInputSchema>;
+  discount: PreparedDiscount;
+  video: { videoProvider: "YOUTUBE" | "VIMEO" | "DAILYMOTION" | null; videoUrl: string | null };
   slug: string;
   attributeValues: ReturnType<typeof validateProductAttributes>["values"];
   variants: PreparedVariant[];
@@ -225,10 +284,15 @@ async function prepareProduct(actor: StaffActor, raw: unknown, productId: string
     }
   }
 
+  const discount = prepareDiscount(input, errors);
+  const video = prepareVideo(input, errors);
+
   if (Object.keys(errors).length) throw new ValidationError("Please correct the highlighted fields.", errors);
 
   return {
     input,
+    discount,
+    video,
     slug,
     attributeValues: attributeResult.values,
     variants,
@@ -318,6 +382,8 @@ function auditSummary(prepared: PreparedProduct) {
     title: prepared.input.title,
     slug: prepared.slug,
     categoryId: prepared.input.primaryCategoryId,
+    discount: prepared.discount.discountType ? prepared.discount : null,
+    video: prepared.video.videoUrl,
     variants: prepared.variants.map((v) => ({ sku: v.sku, price: v.priceMinor, compareAt: v.compareAtMinor, active: v.isActive })),
   };
 }
@@ -337,6 +403,8 @@ function productData(prepared: PreparedProduct) {
     returnPolicyNote: input.returnPolicyNote || null,
     seoTitle: input.seoTitle || null,
     seoDescription: input.seoDescription || null,
+    ...prepared.discount,
+    ...prepared.video,
   };
 }
 

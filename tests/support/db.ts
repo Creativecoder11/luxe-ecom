@@ -10,6 +10,10 @@ export { db };
 
 /** Empties every application table (TRUNCATE bypasses the audit log's row triggers). */
 export async function resetDatabase() {
+  // Last line of defence: ask the server which database this connection is really on.
+  const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+  const name = row?.name ?? "(unknown)";
+  if (!/_test$/.test(name)) throw new Error(`resetDatabase refused: connected to "${name}", not a *_test database.`);
   const tables = await db.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   if (tables.length === 0) return;

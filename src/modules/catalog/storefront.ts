@@ -5,6 +5,8 @@ import { db } from "@/lib/db/client";
 import { getBusinessId } from "@/modules/business/context";
 import { formatAttributeValue, type AttributeType } from "./attributes";
 import { RETAIL_PRICE_LIST } from "./defaults";
+import { applyProductDiscount, discountBadge } from "./discount";
+import { parseVideo, type ParsedVideo } from "./video";
 
 /** Cache tag for every storefront catalog read; admin catalog writes call updateTag(CATALOG_TAG). */
 export const CATALOG_TAG = "catalog";
@@ -139,6 +141,10 @@ const LISTING_SELECT = {
   title: true,
   priceFromMinor: true,
   compareAtFromMinor: true,
+  discountType: true,
+  discountValue: true,
+  discountStartsAt: true,
+  discountEndsAt: true,
   brand: { select: { name: true, status: true } },
   media: { orderBy: { sortOrder: "asc" }, take: 1, select: { storageKey: true, alt: true } },
   variants: {
@@ -152,13 +158,15 @@ const LISTING_SELECT = {
 
 function toListingItem(r: Prisma.ProductGetPayload<{ select: typeof LISTING_SELECT }>): ListingItem {
   const prices = r.variants.flatMap((v) => v.prices.map((p) => p.amountMinor));
+  // Product discount on the cheapest price; sorting and price filters use the base price cache.
+  const shown = applyProductDiscount(r.priceFromMinor ?? 0, r.compareAtFromMinor, r);
   return {
     id: r.id,
     slug: r.slug,
     title: r.title,
     brand: r.brand?.status === "ACTIVE" ? r.brand.name : null,
-    priceFromMinor: r.priceFromMinor ?? 0,
-    compareAtFromMinor: r.compareAtFromMinor,
+    priceFromMinor: shown.unitPriceMinor,
+    compareAtFromMinor: shown.compareAtMinor,
     priceVaries: prices.length > 1 && Math.min(...prices) !== Math.max(...prices),
     imageKey: r.media[0]?.storageKey ?? null,
     imageAlt: r.media[0]?.alt ?? null,
@@ -368,6 +376,10 @@ export interface StorefrontProduct {
   brand: { name: string; slug: string } | null;
   lineage: { name: string; slug: string }[];
   returnPolicyNote: string | null;
+  /** Embeddable product video, rebuilt from the parsed id (never the raw admin URL). */
+  video: ParsedVideo | null;
+  /** Active product discount badge, if any. */
+  discount: ReturnType<typeof discountBadge>;
   seoTitle: string | null;
   seoDescription: string | null;
   currency: string;
@@ -446,6 +458,8 @@ export async function getStorefrontProduct(slug: string): Promise<StorefrontProd
     brand: product.brand && product.brand.status === "ACTIVE" ? { name: product.brand.name, slug: product.brand.slug } : null,
     lineage: lineageOf(categories, product.primaryCategoryId).map((c) => ({ name: c.name, slug: c.slug })),
     returnPolicyNote: product.returnPolicyNote,
+    video: product.videoProvider && product.videoUrl ? parseVideo(product.videoProvider, product.videoUrl) : null,
+    discount: discountBadge(product),
     seoTitle: product.seoTitle,
     seoDescription: product.seoDescription,
     currency: variants[0]!.prices[0]!.priceList.currency,
@@ -453,14 +467,17 @@ export async function getStorefrontProduct(slug: string): Promise<StorefrontProd
       ...axis,
       options: [...axis.options].sort((a, b) => (sort.get(a.value) ?? 0) - (sort.get(b.value) ?? 0)),
     })),
-    variants: variants.map((v) => ({
+    variants: variants.map((v) => {
+      const price = applyProductDiscount(v.prices[0]!.amountMinor, v.prices[0]!.compareAtMinor, product);
+      return {
       id: v.id,
       sku: v.sku,
       title: v.title,
-      priceMinor: v.prices[0]!.amountMinor,
-      compareAtMinor: v.prices[0]!.compareAtMinor,
+      priceMinor: price.unitPriceMinor,
+      compareAtMinor: price.compareAtMinor,
       options: Object.fromEntries(v.options.map((o) => [o.attribute.code, o.option.value])),
-    })),
+      };
+    }),
     specs,
     media: product.media.map((m) => ({ key: m.storageKey, alt: m.alt, width: m.width, height: m.height })),
     categoryId: product.primaryCategoryId,

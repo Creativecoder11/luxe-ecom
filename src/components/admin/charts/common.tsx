@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatMoney } from "@/lib/money";
 import { compactNumber } from "./scale";
@@ -54,8 +55,10 @@ export function Legend({ items }: { items: { label: string; color: string }[] })
 /** Accessible table of the plotted numbers (required alongside every chart). */
 export function DataTable({ caption, labels, series, format }: { caption: string; labels: string[]; series: ChartSeries[]; format: ValueFormat }) {
   return (
-    <details className="mt-3 text-xs">
-      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">View as table</summary>
+    <details className="group/table mt-3 text-xs">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+        View as table <ChevronDown className="size-3.5 transition-transform group-open/table:rotate-180" aria-hidden="true" />
+      </summary>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left">
           <caption className="sr-only">{caption}</caption>

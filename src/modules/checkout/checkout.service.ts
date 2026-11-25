@@ -38,7 +38,7 @@ export interface PlacedOrder {
 }
 
 /** "ORD-261012-0007": date in business time (Asia/Dhaka) + per-day sequence. */
-function orderDateKey(now = new Date()): string {
+export function orderDateKey(now = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", year: "2-digit", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const get = (t: string) => parts.find((p) => p.type === t)!.value;
   return `${get("year")}${get("month")}${get("day")}`;

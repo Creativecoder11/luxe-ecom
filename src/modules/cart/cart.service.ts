@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { db } from "@/lib/db/client";
 import { DomainError, ValidationError } from "@/lib/errors";
 import { RETAIL_PRICE_LIST } from "@/modules/catalog/defaults";
+import { applyProductDiscount } from "@/modules/catalog/discount";
 import { couponRule, CouponError, findUsableCoupon, normalizeCouponCode } from "@/modules/checkout/coupon.service";
 import { priceOrder, type PricingResult, type ZoneRule } from "@/modules/checkout/pricing";
 import { getAvailability } from "@/modules/inventory/ledger";
@@ -169,6 +170,10 @@ export async function getCartView(
                       status: true,
                       productType: true,
                       taxClass: { select: { rateBasisPoints: true } },
+                      discountType: true,
+                      discountValue: true,
+                      discountStartsAt: true,
+                      discountEndsAt: true,
                       media: { orderBy: { sortOrder: "asc" }, take: 1, select: { storageKey: true } },
                     },
                   },
@@ -189,7 +194,9 @@ export async function getCartView(
     const sellable = v.isActive && v.product.status === "ACTIVE" && !!price;
     const stock = availability.get(v.id);
     const available = stock && stock.trackInventory ? Math.max(0, stock.available) : null;
-    const unitPriceMinor = price?.amountMinor ?? 0;
+    // Product discount applied server-side, exactly as the storefront shows it.
+    const discounted = price ? applyProductDiscount(price.amountMinor, price.compareAtMinor, v.product) : null;
+    const unitPriceMinor = discounted?.unitPriceMinor ?? 0;
     return {
       variantId: v.id,
       productId: v.product.id,
@@ -199,7 +206,7 @@ export async function getCartView(
       sku: v.sku,
       imageKey: v.product.media[0]?.storageKey ?? null,
       unitPriceMinor,
-      compareAtMinor: price?.compareAtMinor ?? null,
+      compareAtMinor: discounted?.compareAtMinor ?? null,
       quantity: item.quantity,
       lineTotalMinor: unitPriceMinor * item.quantity,
       taxRateBasisPoints: v.product.taxClass?.rateBasisPoints ?? defaultTax?.rateBasisPoints ?? 0,

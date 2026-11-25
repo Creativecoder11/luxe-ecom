@@ -21,8 +21,13 @@ export default defineConfig({
           include: ["tests/integration/**/*.test.ts"],
           setupFiles: ["tests/support/integration-setup.ts"],
           environment: "node",
+          // Root-only in Vitest 5 (ignored here); `test:integration` passes --no-file-parallelism, because
+          // every file truncates the same test database.
           fileParallelism: false,
-          testTimeout: 20_000,
+          // Remote test databases (e.g. a Supabase project in another region) add ~250 ms per query;
+          // a reset + seed is hundreds of sequential queries.
+          testTimeout: 120_000,
+          hookTimeout: 120_000,
         },
       },
     ],

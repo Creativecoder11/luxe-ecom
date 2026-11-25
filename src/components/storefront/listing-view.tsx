@@ -1,4 +1,4 @@
-import { SlidersHorizontal } from "lucide-react";
+import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/form-controls";
@@ -13,10 +13,10 @@ type Filters = Omit<ListingFilters, "categorySlug">;
 
 function FilterGroup({ title, children, open = true }: { title: string; children: React.ReactNode; open?: boolean }) {
   return (
-    <details open={open} className="group border-b border-border py-4">
+    <details open={open} className="group/filter border-b border-border py-4">
       <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold [&::-webkit-details-marker]:hidden">
         {title}
-        <span className="text-subtle-foreground transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+        <ChevronDown className="mr-1 size-4 text-subtle-foreground transition-transform group-open/filter:rotate-180" aria-hidden="true" />
       </summary>
       <div className="mt-3 space-y-2">{children}</div>
     </details>
@@ -84,9 +84,10 @@ export function ListingView({ listing, filters, basePath }: { listing: Listing; 
   return (
     <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[15rem_1fr] lg:px-8">
       <aside>
-        <details className="group lg:hidden" open={false}>
+        <details className="group/filters lg:hidden" open={false}>
           <summary className={cn(buttonVariants({ variant: "outline", size: "sm" }), "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}>
             <SlidersHorizontal /> Filters{hasFilters ? " (active)" : ""}
+            <ChevronDown className="ml-1 transition-transform group-open/filters:rotate-180" aria-hidden="true" />
           </summary>
           <div className="mt-2">
             <Filters listing={listing} filters={filters} basePath={basePath} />

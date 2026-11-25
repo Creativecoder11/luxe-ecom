@@ -117,7 +117,7 @@ async function customerSuccessRates(customerIds: string[]): Promise<Map<string, 
   return result;
 }
 
-/** Order list (read-only until Gate 4). Contact details are masked unless the actor holds customers.pii. */
+/** Order list. Contact details are masked unless the actor holds customers.pii. */
 export async function listAdminOrders(actor: StaffActor, filters: AdminOrderFilters) {
   assertCan(actor, "orders.view");
   const page = Math.max(1, Math.floor(filters.page ?? 1));
@@ -125,7 +125,7 @@ export async function listAdminOrders(actor: StaffActor, filters: AdminOrderFilt
   const where = buildWhere(actor, filters);
   const pii = can(actor, "customers.pii");
   const [rows, total, statusGroups] = await Promise.all([
-    db.order.findMany({ where, orderBy: buildOrderBy(filters), skip: (page - 1) * pageSize, take: pageSize, include: { items: { select: { quantity: true } } } }),
+    db.order.findMany({ where, orderBy: buildOrderBy(filters), skip: (page - 1) * pageSize, take: pageSize, include: { items: { select: { quantity: true } }, invoice: { select: { id: true } } } }),
     db.order.count({ where }),
     db.order.groupBy({ by: ["status"], where: { businessId: actor.businessId }, _count: { _all: true } }),
   ]);
@@ -176,7 +176,15 @@ export async function getAdminOrder(actor: StaffActor, id: string) {
   assertCan(actor, "orders.view");
   const order = await db.order.findFirst({
     where: { id, businessId: actor.businessId },
-    include: { items: { orderBy: { id: "asc" } }, history: { orderBy: { createdAt: "asc" } }, payments: true, reservations: true },
+    include: {
+      items: { orderBy: { id: "asc" } },
+      history: { orderBy: { createdAt: "asc" } },
+      payments: { orderBy: { createdAt: "desc" } },
+      reservations: true,
+      notes: { orderBy: { createdAt: "desc" } },
+      returns: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, status: true, refundMinor: true, createdAt: true } },
+      invoice: { select: { id: true, number: true, issuedAt: true } },
+    },
   });
   if (!order) throw new NotFoundError("Order");
   const pii = can(actor, "customers.pii");

@@ -106,6 +106,14 @@ export interface EditorProduct {
   returnPolicyNote: string;
   seoTitle: string;
   seoDescription: string;
+  /** "" | "PERCENT" | "FLAT" and the value as typed (percentage or ৳ amount). */
+  discountType: "" | "PERCENT" | "FLAT";
+  discountValue: string;
+  /** datetime-local values in business time (Asia/Dhaka). */
+  discountStartsAt: string;
+  discountEndsAt: string;
+  videoProvider: "" | "YOUTUBE" | "VIMEO" | "DAILYMOTION";
+  videoUrl: string;
   attributes: Record<string, string | string[]>;
   axes: Record<string, string[]>;
   variants: Record<string, EditorVariant>;
@@ -117,6 +125,12 @@ export interface ProductEditorData {
   brands: { id: string; name: string }[];
   taxClasses: { id: string; name: string; rateBasisPoints: number; isDefault: boolean }[];
   product: EditorProduct | null;
+}
+
+/** A stored instant → "YYYY-MM-DDTHH:mm" in business time, for datetime-local inputs. */
+export function toBusinessDateTimeInput(date: Date | null): string {
+  if (!date) return "";
+  return new Date(date.getTime() + 6 * 3_600_000).toISOString().slice(0, 16);
 }
 
 /** Minor units → plain major-unit string for inputs ("1890", "1250.5"). */
@@ -198,6 +212,12 @@ export async function getProductEditorData(actor: StaffActor, productId?: string
       returnPolicyNote: p.returnPolicyNote ?? "",
       seoTitle: p.seoTitle ?? "",
       seoDescription: p.seoDescription ?? "",
+      discountType: p.discountType ?? "",
+      discountValue: !p.discountType ? "" : p.discountType === "PERCENT" ? String(p.discountValue / 100) : minorToInput(p.discountValue),
+      discountStartsAt: toBusinessDateTimeInput(p.discountStartsAt),
+      discountEndsAt: toBusinessDateTimeInput(p.discountEndsAt),
+      videoProvider: p.videoProvider ?? "",
+      videoUrl: p.videoUrl ?? "",
       attributes,
       axes,
       variants: Object.fromEntries(

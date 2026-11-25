@@ -11,9 +11,37 @@ import { normalizeBdMobile } from "@/lib/phone";
 import { getRequestMeta } from "@/lib/request";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { recordAudit } from "@/modules/audit/service";
+import { verifyPassword } from "@/lib/auth/password";
 import { loadStaffActor } from "./repository";
+import { decideSignIn, SIGN_IN_MESSAGES, signInMessage, type SignInPage } from "./sign-in-policy";
 
-const INVALID_CREDENTIALS = "Incorrect email or password.";
+const INVALID_CREDENTIALS = SIGN_IN_MESSAGES.invalid;
+
+/** A fixed, valid-shape hash so unknown emails cost the same scrypt work as real ones (no timing oracle). */
+const DUMMY_HASH = `${"0".repeat(32)}:${"0".repeat(128)}`;
+
+/** Checks the password against the stored credential without creating a session. */
+async function passwordMatches(userId: string | null, password: string): Promise<boolean> {
+  const account = userId ? await db.account.findFirst({ where: { userId, providerId: "credential" }, select: { password: true } }) : null;
+  const ok = await verifyPassword({ hash: account?.password ?? DUMMY_HASH, password });
+  return ok && !!account?.password;
+}
+
+/**
+ * Explains a refused sign-in. The specific reason (wrong page, staff role missing) is only given
+ * when the password is correct; everything else gets the generic message (sign-in-policy.ts).
+ */
+async function refuseSignIn(page: SignInPage, user: { id: string; kind: "STAFF" | "CUSTOMER"; status: string } | null, password: string, hasActiveStaffRecord: boolean): Promise<never> {
+  const decision = decideSignIn({
+    page,
+    kind: user?.kind ?? null,
+    userActive: user?.status === "ACTIVE",
+    hasActiveStaffRecord,
+    passwordCorrect: await passwordMatches(user?.id ?? null, password),
+  });
+  if (decision.outcome === "proceed") throw new DomainError(INVALID_CREDENTIALS, "INVALID_CREDENTIALS");
+  throw new DomainError(signInMessage(decision), decision.outcome === "invalid" ? "INVALID_CREDENTIALS" : "WRONG_SIGN_IN");
+}
 
 const password = z
   .string()
@@ -64,11 +92,11 @@ async function signInWithPassword(email: string, pw: string): Promise<string> {
 export async function signInStaff(raw: unknown) {
   const input = signInSchema.parse(raw);
   await limitSignIn(input.email);
-  const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, kind: true } });
-  // Same message for unknown, customer and suspended accounts: no account enumeration.
-  if (!user || user.kind !== "STAFF" || !(await loadStaffActor(db, user.id))) {
-    throw new DomainError(INVALID_CREDENTIALS, "INVALID_CREDENTIALS");
-  }
+  const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, kind: true, status: true } });
+  // Unknown, customer and suspended accounts are refused; the reason is only explained to someone
+  // who knows the password (no account enumeration).
+  const staffActor = user?.kind === "STAFF" ? await loadStaffActor(db, user.id) : null;
+  if (!user || !staffActor) return refuseSignIn("staff", user, input.password, false);
   await signInWithPassword(input.email, input.password);
   const actor = await loadStaffActor(db, user.id);
   if (actor) {
@@ -83,8 +111,8 @@ export async function signInStaff(raw: unknown) {
 export async function signInCustomer(raw: unknown): Promise<string> {
   const input = signInSchema.parse(raw);
   await limitSignIn(input.email);
-  const user = await db.user.findUnique({ where: { email: input.email }, select: { kind: true } });
-  if (user && user.kind !== "CUSTOMER") throw new DomainError(INVALID_CREDENTIALS, "INVALID_CREDENTIALS");
+  const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, kind: true, status: true } });
+  if (user && user.kind !== "CUSTOMER") return refuseSignIn("customer", user, input.password, false);
   return signInWithPassword(input.email, input.password);
 }
 

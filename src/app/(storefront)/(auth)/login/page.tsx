@@ -21,6 +21,10 @@ async function Login({ searchParams }: Pick<PageProps<"/login">, "searchParams">
           <Link href={`/register?next=${encodeURIComponent(next)}`} className="font-medium text-foreground hover:underline">
             Create an account
           </Link>
+          <span className="mt-2 block text-xs">
+            Staff member?{" "}
+            <Link href="/admin/login" className="hover:text-foreground hover:underline">Staff sign-in</Link>
+          </span>
         </>
       }
     >

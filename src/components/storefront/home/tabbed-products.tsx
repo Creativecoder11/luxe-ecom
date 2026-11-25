@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
+import { rotate } from "./loop";
 
 export interface ProductTab {
   key: string;
@@ -11,12 +12,56 @@ export interface ProductTab {
   panel: ReactNode;
 }
 
-/** Category tabs (circular avatars) that switch between pre-rendered product rails. */
-export function TabbedProducts({ heading, tabs }: { heading: ReactNode; tabs: ProductTab[] }) {
+/**
+ * Category tabs (circular avatars) that switch between pre-rendered product rails.
+ * With `autoAdvanceMs`, moves to the next tab on that interval while the section is on screen.
+ * It pauses while the pointer is over it or keyboard focus is inside it, and stays off under reduced motion.
+ * A click restarts the countdown.
+ */
+export function TabbedProducts({ heading, tabs, autoAdvanceMs }: { heading: ReactNode; tabs: ProductTab[]; autoAdvanceMs?: number }) {
   const [active, setActive] = useState(tabs[0]?.key ?? "");
+  const [paused, setPaused] = useState({ hover: false, focus: false, offscreen: true, hidden: false });
+  const root = useRef<HTMLDivElement>(null);
   const id = useId();
+
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !autoAdvanceMs) return;
+    const observer = new IntersectionObserver(([entry]) => setPaused((p) => ({ ...p, offscreen: !entry?.isIntersecting })), { threshold: 0.25 });
+    observer.observe(el);
+    // A hidden browser tab pauses; coming back re-arms the timer.
+    const onVisibility = () => setPaused((p) => ({ ...p, hidden: document.hidden }));
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [autoAdvanceMs]);
+
+  const halted = paused.hover || paused.focus || paused.offscreen || paused.hidden;
+  useEffect(() => {
+    if (!autoAdvanceMs || tabs.length < 2 || halted) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = setTimeout(() => {
+      const index = tabs.findIndex((t) => t.key === active);
+      setActive(tabs[rotate(index, tabs.length)]!.key);
+    }, autoAdvanceMs);
+    return () => clearTimeout(timer);
+  }, [active, autoAdvanceMs, halted, tabs]);
+
   return (
-    <div>
+    <div
+      ref={root}
+      onPointerEnter={() => setPaused((p) => ({ ...p, hover: true }))}
+      onPointerLeave={() => setPaused((p) => ({ ...p, hover: false }))}
+      // Only keyboard focus pauses: a mouse click also focuses the tab but should just restart the countdown.
+      onFocus={(event) => {
+        if (event.target.matches(":focus-visible")) setPaused((p) => ({ ...p, focus: true }));
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused((p) => ({ ...p, focus: false }));
+      }}
+    >
       <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
         {heading}
         <div role="tablist" aria-label="Categories" className="flex gap-5 overflow-x-auto pb-1 sm:gap-7">
@@ -39,7 +84,7 @@ export function TabbedProducts({ heading, tabs }: { heading: ReactNode; tabs: Pr
                   setActive(next.key);
                   document.getElementById(`${id}-tab-${next.key}`)?.focus();
                 }}
-                className="group flex shrink-0 flex-col items-center gap-2.5"
+                className="group flex shrink-0 cursor-pointer flex-col items-center gap-2.5"
               >
                 <span
                   className={cn(
@@ -49,7 +94,7 @@ export function TabbedProducts({ heading, tabs }: { heading: ReactNode; tabs: Pr
                 >
                   <span className="flex size-full items-center justify-center overflow-hidden rounded-full bg-[#ecebe8] text-[#3b3936]">{tab.avatar}</span>
                 </span>
-                <span className={cn("text-[0.9375rem]", selected ? "font-semibold text-[#111]" : "text-[#6f6c66]")}>{tab.label}</span>
+                <span className={cn("text-[0.9375rem] transition-colors", selected ? "font-semibold text-[#111]" : "text-[#6f6c66] group-hover:text-[#111]")}>{tab.label}</span>
               </button>
             );
           })}

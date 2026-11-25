@@ -13,8 +13,10 @@ import { seedCommerceSamples } from "./fixtures/commerce";
 import { seedHomepageSamples } from "./fixtures/content";
 import { seedHomepageImages } from "./fixtures/homepage-images";
 import { seedSampleProductImages } from "./fixtures/product-images";
+import { assertSeedTarget } from "./seed-guard";
 
-if (process.env.APP_ENV === "production") throw new Error("Refusing to seed sample catalog: APP_ENV is production.");
+// The db client above connects lazily, so no query has run before this check.
+assertSeedTarget("prisma/seed-catalog.ts");
 
 const business = await db.business.findUniqueOrThrow({ where: { slug: DEFAULT_BUSINESS_SLUG } });
 await ensureCatalogDefaults(db, business.id, business.currency);

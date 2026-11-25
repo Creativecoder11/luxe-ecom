@@ -15,6 +15,8 @@ const contentSecurityPolicy = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
+  // Product videos (src/modules/catalog/video.ts builds embed URLs only for these hosts).
+  "frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.dailymotion.com",
   ...(isDev ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
 

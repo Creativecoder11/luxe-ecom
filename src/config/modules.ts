@@ -62,9 +62,10 @@ export const ADMIN_GROUP_ORDER: readonly AdminGroup[] = [
 export const adminModules: readonly AdminModule[] = [
   { key: "dashboard", permission: "reports.view", label: "Dashboard", path: "", group: "Overview", release: 1, gate: 7, status: "partial", summary: "Live KPIs computed from orders, payments, stock, couriers and CRM records." },
 
-  { key: "orders", permission: "orders.view", label: "Orders", path: "orders", group: "Sales", release: 1, gate: 4, status: "partial", summary: "Unified queue for website, Facebook-manual and phone orders, with status history, notes and invoices." },
-  { key: "returns", permission: "returns.manage", label: "Returns", path: "returns", group: "Sales", release: 1, gate: 4, status: "planned", summary: "Return requests, inspection, restock decisions and refund or credit outcomes." },
-  { key: "omnichannel", permission: "orders.view", label: "Channels", path: "omnichannel", group: "Sales", release: 1, gate: 4, status: "planned", summary: "Order sources and their connection state. Facebook is manual entry until Meta APIs are approved." },
+  { key: "orders", permission: "orders.view", label: "Orders", path: "orders", group: "Sales", release: 1, gate: 4, status: "implemented", summary: "Unified queue for website, Facebook-manual and phone orders: validated status workflow, manual courier tracking, internal notes, bulk updates and invoices." },
+  { key: "returns", permission: "returns.manage", label: "Returns", path: "returns", group: "Sales", release: 1, gate: 4, status: "implemented", summary: "Return requests, inspection, restock decisions and refund or credit outcomes." },
+  { key: "confirmations", permission: "support.view", label: "Confirmation calls", path: "orders/confirmations", group: "Sales", release: 1, gate: 5, status: "implemented", summary: "Orders awaiting confirmation, in calling order, with every call attempt logged." },
+  { key: "omnichannel", permission: "orders.view", label: "Channels", path: "omnichannel", group: "Sales", release: 1, gate: 4, status: "implemented", summary: "Order sources and their connection state. Facebook is manual entry until Meta APIs are approved." },
 
   { key: "products", permission: "catalog.view", label: "Products", path: "catalog/products", group: "Catalog", release: 1, gate: 2, status: "implemented", summary: "Multi-category products, variants, SKUs, media, pricing, SEO and publishing." },
   { key: "categories", permission: "catalog.view", label: "Categories", path: "catalog/categories", group: "Catalog", release: 1, gate: 2, status: "implemented", summary: "Category tree with category-specific attribute templates." },
@@ -76,15 +77,17 @@ export const adminModules: readonly AdminModule[] = [
 
   { key: "couriers", permission: "couriers.view", label: "Couriers", path: "couriers", group: "Fulfilment", release: 1, gate: 6, status: "planned", summary: "Manual courier booking and tracking, exceptions, RTO and COD remittance. Live APIs need provider credentials.", requiresProvider: true },
 
-  { key: "crm", permission: "customers.view", label: "Customers", path: "crm/customers", group: "Customers", release: 1, gate: 5, status: "planned", summary: "Unified customer records, tags, consent, leads, follow-ups and timeline." },
-  { key: "support", permission: "support.view", label: "Support", path: "support", group: "Customers", release: 1, gate: 5, status: "planned", summary: "Tickets, call logs and confirmation-call queue." },
+  { key: "crm", permission: "customers.view", label: "Customers", path: "crm/customers", group: "Customers", release: 1, gate: 5, status: "implemented", summary: "One record per customer: contact, tags, consent, notes, orders, returns, calls and tickets on a single timeline." },
+  { key: "leads", permission: "customers.view", label: "Leads", path: "crm/leads", group: "Customers", release: 1, gate: 5, status: "implemented", summary: "Inquiries from people who have not ordered yet: New → Contacted → Qualified → Won or Lost." },
+  { key: "tasks", permission: "customers.view", label: "Follow-ups", path: "crm/tasks", group: "Customers", release: 1, gate: 5, status: "implemented", summary: "Follow-up tasks assigned to staff, with due and overdue reminders in the admin." },
+  { key: "support", permission: "support.view", label: "Support", path: "support", group: "Customers", release: 1, gate: 5, status: "implemented", summary: "Support tickets with SLA, internal notes and replies; call logs with dispositions." },
 
   { key: "messages", permission: "messaging.view", label: "Messages", path: "messages", group: "Marketing", release: 1, gate: 6, status: "planned", summary: "Templates, delivery logs and retries. SMS/email stay unconfigured until a provider is connected.", requiresProvider: true },
   { key: "coupons", permission: "campaigns.manage", label: "Coupons", path: "marketing/coupons", group: "Marketing", release: 1, gate: 3, status: "implemented", summary: "Discount codes with usage limits." },
   { key: "content", permission: "content.manage", label: "Homepage settings", path: "content", group: "Marketing", release: 1, gate: 7, status: "partial", summary: "Homepage banners, sections, announcement, social links and the returns policy. Blog and other pages come later." },
 
-  { key: "payments", permission: "payments.view", label: "Payments", path: "payments", group: "Finance", release: 1, gate: 4, status: "planned", summary: "COD collection and remittance tracking, separate from order status." },
-  { key: "invoices", permission: "invoices.view", label: "Invoices", path: "invoices", group: "Finance", release: 1, gate: 4, status: "planned", summary: "Sequential invoices, printable copies and credit notes." },
+  { key: "payments", permission: "payments.view", label: "Payments", path: "payments", group: "Finance", release: 1, gate: 4, status: "implemented", summary: "COD collection and remittance tracking, separate from order status." },
+  { key: "invoices", permission: "invoices.view", label: "Invoices", path: "invoices", group: "Finance", release: 1, gate: 4, status: "implemented", summary: "Sequential invoices, printable copies and credit notes." },
   { key: "finance", permission: "finance.view", label: "Finance", path: "finance", group: "Finance", release: 1, gate: 7, status: "planned", summary: "Expenses, COD settlements and purchase cost. Operational reports, not formal accounts." },
 
   { key: "reports", permission: "reports.view", label: "Reports", path: "reports", group: "Insights", release: 1, gate: 7, status: "planned", summary: "Sales, product, channel, inventory, courier and CRM reports with published definitions." },
@@ -131,8 +134,8 @@ export const accountSections: readonly { label: string; href: string; gate: numb
   { label: "Orders", href: "/account/orders", gate: 3, status: "implemented" },
   { label: "Wishlist", href: "/account/wishlist", gate: 3, status: "implemented" },
   { label: "Addresses", href: "/account/addresses", gate: 3, status: "planned" },
-  { label: "Returns", href: "/account/returns", gate: 4, status: "planned" },
-  { label: "Support", href: "/account/support", gate: 5, status: "planned" },
+  { label: "Returns", href: "/account/returns", gate: 4, status: "implemented" },
+  { label: "Support", href: "/account/support", gate: 5, status: "implemented" },
   { label: "Profile", href: "/account/profile", gate: 2, status: "implemented" },
 ];
 

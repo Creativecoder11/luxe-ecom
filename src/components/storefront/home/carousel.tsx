@@ -4,8 +4,8 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
 
-const arrowButton =
-  "inline-flex size-9 items-center justify-center rounded-full border border-black/10 bg-white text-[#111] shadow-[0_2px_10px_rgb(0_0_0/0.12)] transition hover:scale-105 disabled:pointer-events-none disabled:opacity-40";
+export const arrowButton =
+  "inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-black/10 bg-white text-[#111] shadow-[0_2px_10px_rgb(0_0_0/0.12)] transition hover:scale-105 hover:shadow-[0_4px_14px_rgb(0_0_0/0.16)] disabled:pointer-events-none disabled:opacity-40";
 
 /**
  * Horizontally scrolling list with previous/next buttons. Works without JavaScript as a plain

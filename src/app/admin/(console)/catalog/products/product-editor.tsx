@@ -10,6 +10,7 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import type { CategoryNode } from "@/modules/catalog/category.service";
 import type { EditorAttribute, EditorProduct, EditorVariant } from "@/modules/catalog/admin-queries";
 import { buildVariantCombinations, suggestSku } from "@/modules/catalog/variants";
+import { detectVideoProvider, parseVideo, VIDEO_PROVIDER_LABEL, VIDEO_PROVIDERS } from "@/modules/catalog/video";
 import { saveProductAction } from "../actions";
 
 interface Props {
@@ -119,6 +120,13 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
   const [returnPolicyNote, setReturnPolicyNote] = useState(product?.returnPolicyNote ?? "");
   const [seoTitle, setSeoTitle] = useState(product?.seoTitle ?? "");
   const [seoDescription, setSeoDescription] = useState(product?.seoDescription ?? "");
+  const [discountType, setDiscountType] = useState<EditorProduct["discountType"]>(product?.discountType ?? "");
+  const [discountValue, setDiscountValue] = useState(product?.discountValue ?? "");
+  const [discountStartsAt, setDiscountStartsAt] = useState(product?.discountStartsAt ?? "");
+  const [discountEndsAt, setDiscountEndsAt] = useState(product?.discountEndsAt ?? "");
+  const [videoProvider, setVideoProvider] = useState<EditorProduct["videoProvider"]>(product?.videoProvider ?? "");
+  const [videoUrl, setVideoUrl] = useState(product?.videoUrl ?? "");
+  const videoPreview = videoProvider && videoUrl ? parseVideo(videoProvider, videoUrl) : null;
   const [attributes, setAttributes] = useState<Record<string, string | string[]>>(product?.attributes ?? {});
   const [axes, setAxes] = useState<Record<string, string[]>>(product?.axes ?? {});
   const [variants, setVariants] = useState<Record<string, EditorVariant>>(product?.variants ?? {});
@@ -163,6 +171,12 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
     returnPolicyNote,
     seoTitle,
     seoDescription,
+    discountType,
+    discountValue: discountType ? discountValue : "",
+    discountStartsAt: discountType ? discountStartsAt : "",
+    discountEndsAt: discountType ? discountEndsAt : "",
+    videoProvider: videoUrl ? videoProvider : "",
+    videoUrl,
     // Only attributes in the current template are sent; the server validates them again.
     attributes: Object.fromEntries(productAttributes.filter((d) => attributes[d.code] !== undefined).map((d) => [d.code, attributes[d.code]!])),
     axes: axisSelections.map((a) => ({ attributeId: a.attributeId, optionIds: a.options.map((o) => o.id) })),
@@ -390,6 +404,62 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
           </div>
         </Card>
       ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Discount and video</CardTitle>
+          <CardDescription>The discount applies to every variant on the storefront, in the cart and at checkout. Coupons apply on top.</CardDescription>
+        </CardHeader>
+        <div className="grid gap-4 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-4">
+          <Field id="discountType" label="Discount" error={errors.discountType}>
+            {(aria) => (
+              <Select {...aria} value={discountType} onChange={(e) => setDiscountType(e.target.value as EditorProduct["discountType"])} disabled={disabled}>
+                <option value="">No discount</option>
+                <option value="PERCENT">Percentage (%)</option>
+                <option value="FLAT">Fixed amount (৳ per unit)</option>
+              </Select>
+            )}
+          </Field>
+          <Field id="discountValue" label={discountType === "FLAT" ? "Amount off (৳)" : "Percent off"} hint={discountType === "PERCENT" ? "e.g. 10 or 12.5" : undefined} error={errors.discountValue}>
+            {(aria) => <Input {...aria} inputMode="decimal" value={discountValue} onChange={(e) => setDiscountValue(e.target.value)} disabled={disabled || !discountType} />}
+          </Field>
+          <Field id="discountStartsAt" label="Starts" hint="Optional, Dhaka time." error={errors.discountStartsAt}>
+            {(aria) => <Input {...aria} type="datetime-local" value={discountStartsAt} onChange={(e) => setDiscountStartsAt(e.target.value)} disabled={disabled || !discountType} />}
+          </Field>
+          <Field id="discountEndsAt" label="Ends" hint="Optional, Dhaka time." error={errors.discountEndsAt}>
+            {(aria) => <Input {...aria} type="datetime-local" value={discountEndsAt} onChange={(e) => setDiscountEndsAt(e.target.value)} disabled={disabled || !discountType} />}
+          </Field>
+          <Field id="videoUrl" label="Product video link" hint="YouTube, Vimeo or Dailymotion." error={errors.videoUrl} className="sm:col-span-2 lg:col-span-3">
+            {(aria) => (
+              <Input
+                {...aria}
+                type="url"
+                placeholder="https://www.youtube.com/watch?v=…"
+                value={videoUrl}
+                onChange={(e) => {
+                  setVideoUrl(e.target.value);
+                  const detected = detectVideoProvider(e.target.value);
+                  if (detected) setVideoProvider(detected);
+                }}
+                disabled={disabled}
+              />
+            )}
+          </Field>
+          <Field id="videoProvider" label="Video provider" error={errors.videoProvider}>
+            {(aria) => (
+              <Select {...aria} value={videoProvider} onChange={(e) => setVideoProvider(e.target.value as EditorProduct["videoProvider"])} disabled={disabled || !videoUrl}>
+                <option value="">Choose…</option>
+                {VIDEO_PROVIDERS.map((p) => <option key={p} value={p}>{VIDEO_PROVIDER_LABEL[p]}</option>)}
+              </Select>
+            )}
+          </Field>
+          {videoUrl ? (
+            <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-4" aria-live="polite">
+              {videoPreview ? <>Recognised {VIDEO_PROVIDER_LABEL[videoPreview.provider]} video <span className="font-mono">{videoPreview.id}</span>; it will show on the product page.</> : "This link is not recognised yet. Check the provider and paste the video's share link."}
+            </p>
+          ) : null}
+        </div>
+      </Card>
 
       <Card>
         <CardHeader>

@@ -9,6 +9,10 @@ import { getBusinessId } from "@/modules/business/context";
 import { getOrderForUser } from "@/modules/checkout/checkout.service";
 import { requireCustomer } from "@/modules/identity/session";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE, PAYMENT_STATUS_LABEL } from "@/modules/orders/labels";
+import { customerCanCancel } from "@/modules/orders/transitions";
+import { getReturnableLines, getReturnWindowDays, RETURN_REASONS } from "@/modules/returns/return.service";
+import { RETURNABLE_ORDER, withinReturnWindow } from "@/modules/returns/rules";
+import { CancelOrderForm, RequestReturnForm } from "./order-actions";
 
 export const metadata: Metadata = { title: "Order details" };
 
@@ -16,8 +20,13 @@ async function OrderDetail({ params }: { params: Promise<{ number: string }> }) 
   const { number } = await params;
   const user = await requireCustomer("/account/orders");
   // Ownership is enforced in the query: other customers' orders are simply not found (IDOR-safe).
-  const order = await getOrderForUser(await getBusinessId(), user.id, decodeURIComponent(number));
+  const businessId = await getBusinessId();
+  const order = await getOrderForUser(businessId, user.id, decodeURIComponent(number));
   if (!order) notFound();
+  const windowDays = await getReturnWindowDays(businessId);
+  const canReturn = RETURNABLE_ORDER.has(order.status) && withinReturnWindow(order.deliveredAt, windowDays);
+  const returnable = canReturn ? (await getReturnableLines(businessId, order.id)).lines.filter((l) => l.returnable > 0) : [];
+  const windowEnds = order.deliveredAt ? formatDateTime(new Date(order.deliveredAt.getTime() + windowDays * 86_400_000)) : "";
   const address = order.shippingAddress as { recipientName: string; districtName: string; upazila: string; area: string | null; addressLine: string };
   return (
     <div className="space-y-6">
@@ -38,6 +47,27 @@ async function OrderDetail({ params }: { params: Promise<{ number: string }> }) 
             <p className="text-muted-foreground">{address.addressLine}{address.area ? `, ${address.area}` : ""}</p>
             <p className="text-muted-foreground">{address.upazila}, {address.districtName}</p>
           </Card>
+          {customerCanCancel(order.status) || returnable.length ? (
+            <Card className="p-5 text-sm">
+              <h3 className="mb-3 font-semibold">Need to change something?</h3>
+              {customerCanCancel(order.status) ? <CancelOrderForm number={order.number} /> : null}
+              {returnable.length ? (
+                <RequestReturnForm
+                  number={order.number}
+                  reasons={RETURN_REASONS}
+                  windowEnds={windowEnds}
+                  lines={returnable.map((l) => ({ id: l.id, label: l.variantTitle ? `${l.productTitle} (${l.variantTitle})` : l.productTitle, returnable: l.returnable }))}
+                />
+              ) : null}
+            </Card>
+          ) : null}
+          {order.trackingCode ? (
+            <Card className="p-5 text-sm">
+              <h3 className="mb-2 font-semibold">Courier</h3>
+              <p>{order.courierName}</p>
+              <p className="font-mono text-muted-foreground">{order.trackingCode}</p>
+            </Card>
+          ) : null}
           <Card className="p-5 text-sm">
             <h3 className="mb-2 font-semibold">Payment</h3>
             <p>{PAYMENT_STATUS_LABEL[order.paymentStatus]}</p>

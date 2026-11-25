@@ -11,10 +11,9 @@ import { PrismaClient } from "../src/generated/prisma/client";
 import { DEFAULT_BUSINESS_SLUG } from "../src/config/business";
 import { ensureCatalogDefaults } from "../src/modules/catalog/defaults";
 import { createOwner, ensureSystemRoles } from "../src/modules/identity/bootstrap";
+import { assertSeedTarget } from "./seed-guard";
 
-if (process.env.APP_ENV === "production") {
-  throw new Error("Refusing to seed: APP_ENV is production. Use `pnpm bootstrap:owner` instead.");
-}
+assertSeedTarget("prisma/seed.ts");
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 

@@ -5,8 +5,20 @@ import { env } from "@/lib/env";
 
 const globalForDb = globalThis as unknown as { __ucpDb?: PrismaClient };
 
+/**
+ * `next build` prerenders in several worker processes, each with its own pool. Poolers such as
+ * Supabase session mode cap total clients (e.g. 15), so keep each build worker's pool small.
+ */
+const isBuild = process.env.NEXT_PHASE === "phase-production-build";
+
 function createClient(): PrismaClient {
-  const adapter = new PrismaPg({ connectionString: env().DATABASE_URL });
+  const { DATABASE_URL, DB_POOL_MAX } = env();
+  const adapter = new PrismaPg({
+    connectionString: DATABASE_URL,
+    max: DB_POOL_MAX ?? (isBuild ? 3 : 10),
+    // Wait for a free connection rather than failing instantly when the pool is busy.
+    connectionTimeoutMillis: 30_000,
+  });
   return new PrismaClient({ adapter });
 }
 

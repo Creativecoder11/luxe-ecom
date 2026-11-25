@@ -25,12 +25,12 @@ Legend: **R** = release · **G** = gate that makes it functional · Access: `pub
 | Route | Purpose | R | G |
 |---|---|---|---|
 | `/account` | Overview | 1 | 2 |
-| `/account/orders`, `/account/orders/[number]` | History, detail, tracking timeline, cancel/return | 1 | 4 |
+| `/account/orders`, `/account/orders/[number]` | History, detail, tracking timeline, cancel (before confirmation) and return request (within the return window) ✅ | 1 | 4 |
 | `/account/wishlist` | Wishlist | 1 | 3 |
 | `/account/addresses` | Address book | 1 | 3 |
-| `/account/returns` | Return requests | 1 | 4 |
-| `/account/support` | Tickets | 1 | 5 |
-| `/account/profile` | Profile, password, notification preferences/consent | 1 | 2/5 |
+| `/account/returns` | Return requests ✅ | 1 | 4 |
+| `/account/support` (+`/[number]`) | Raise a request, follow the thread, reply (internal staff notes never shown) ✅ | 1 | 5 |
+| `/account/profile` | Profile, password, marketing preferences (opt-in, logged) ✅ | 1 | 2/5 |
 
 ## Admin (staff, all require auth + permission)
 | Route | Purpose | Permission | R | G |
@@ -41,18 +41,18 @@ Legend: **R** = release · **G** = gate that makes it functional · Access: `pub
 | `/admin/catalog/attributes` | Attribute definitions | catalog.* | 1 | 2 |
 | `/admin/catalog/brands` | Brands (collections move to Gate 7) | catalog.* | 1 | 2 |
 | `/admin/catalog/products/import` (+ `/export` CSV download) | CSV import/export | catalog.import / catalog.export | 1 | 2 |
-| `/admin/orders` (+`/new`, `/[id]`) | Unified order queue, manual entry, detail | orders.* | 1 | 4 |
-| `/admin/orders/confirmations` | Confirmation call queue | orders.update | 1 | 4 |
-| `/admin/returns` | RMA queue | orders.update | 1 | 4 |
-| `/admin/omnichannel` | Channel sources and connection status (manual until integrated) | settings.view | 1 | 4 |
+| `/admin/orders` (+`/new`, `/[id]`) | Unified order queue with bulk status, manual Facebook/phone entry, detail with workflow, courier tracking, notes, payment and invoice ✅ | orders.* | 1 | 4 |
+| `/admin/orders/confirmations` | Confirmation call queue: pending orders in calling order; a "Confirmed" call confirms the order ✅ | support.view + orders.view (confirm: orders.update) | 1 | 5 |
+| `/admin/returns` (+`/new?order=`, `/[id]`) | RMA queue, approve/reject, receive, inspect and restock, refund/credit ✅ | returns.manage | 1 | 4 |
+| `/admin/omnichannel` | Channel sources and connection status (manual until integrated) ✅ | orders.view | 1 | 4 |
 | `/admin/inventory` (+`/movements`) | Stock, adjustments ✅, ledger ✅ | inventory.* | 1 | 3 |
 | `/admin/purchasing` (+`/new`, `/[id]`, `/suppliers`) | Purchase orders, receiving, suppliers ✅ | purchasing.* | 1 | 3 |
 | `/admin/couriers` (+ shipments, exceptions, remittances) | Courier ops | couriers.* | 1 | 6 |
-| `/admin/crm/customers` (+`/[id]`), `/admin/crm/leads`, `/admin/crm/tasks` | CRM | customers.* | 1 | 5 |
-| `/admin/support` (+ tickets, calls) | Helpdesk and call center | support.* | 1 | 5 |
+| `/admin/crm/customers` (+`/[id]` Customer 360), `/admin/crm/leads`, `/admin/crm/tasks` | CRM: timeline, tags, notes, identities, consent, leads, follow-ups ✅ | customers.* | 1 | 5 |
+| `/admin/support` (+`/[id]`, `/calls`) | Tickets with first-response SLA, replies and internal notes; call log ✅ | support.* | 1 | 5 |
 | `/admin/messages` (+ templates, logs, campaigns) | Messaging | messaging.* | 1 | 6 |
-| `/admin/invoices` | Invoices, credit notes | invoices.view | 1 | 4 |
-| `/admin/payments` | Payments, COD collection | payments.* | 1 | 4 |
+| `/admin/invoices` (+`/[id]` printable) | Invoices, credit notes ✅ | invoices.view | 1 | 4 |
+| `/admin/payments` | COD ledger: outstanding, collected, remitted ✅ (record on the order page) | payments.* | 1 | 4 |
 | `/admin/finance` | Expenses, COD settlements, purchase cost | finance.* | 1 | 7 |
 | `/admin/reports` (+ sales, products, channels, inventory, couriers, crm) | Reports and exports | reports.* | 1 | 7 |
 | `/admin/content` | Homepage settings ✅ (pages/blog later) | content.manage | 1 | 7 |

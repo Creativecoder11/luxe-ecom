@@ -55,7 +55,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps<"
   return (
     <>
       <div className="border-b border-border bg-surface-muted">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-7xl px-4 py-10">
           <nav aria-label="Breadcrumb" className="text-xs text-muted-foreground">
             <ol className="flex flex-wrap gap-1.5">
               <li><Link href="/shop" className="hover:text-foreground">Shop</Link></li>

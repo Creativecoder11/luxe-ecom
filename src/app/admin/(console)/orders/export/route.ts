@@ -18,6 +18,8 @@ export async function GET(request: NextRequest) {
       date: get("date"),
       minTotal: get("min"),
       maxTotal: get("max"),
+      assigned: get("assigned"),
+      risk: get("risk"),
       sort: get("sort"),
       dir: get("dir"),
     });

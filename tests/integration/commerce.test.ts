@@ -145,12 +145,28 @@ describe("checkout", () => {
     const tokens = await Promise.all(Array.from({ length: 10 }, () => cartWith([["WRB-BAND-OLIVE", 1]])));
     const results = await Promise.allSettled(tokens.map((t) => order(t)));
     const ok = results.filter((r) => r.status === "fulfilled");
+    // Diagnostic only (assertions below are unchanged): record the database code behind any raw or busy error.
+    for (const r of results) {
+      if (r.status !== "rejected") continue;
+      const e = r.reason as { code?: string; cause?: { code?: string }; constructor: { name: string } };
+      if (!(e instanceof CheckoutError) || e.cause) console.info(`[oversell diagnostic] ${e.constructor.name} code=${e.cause?.code ?? e.code ?? "n/a"}`);
+    }
     expect(ok).toHaveLength(3);
     for (const r of results.filter((x) => x.status === "rejected")) {
       expect((r as PromiseRejectedResult).reason).toBeInstanceOf(CheckoutError);
     }
     const stock = (await getAvailability(db, businessId, [band.id])).get(band.id)!;
     expect(stock).toMatchObject({ onHand: 3, reserved: 3, available: 0 });
+  });
+
+  it("gives two simultaneous first orders from a new phone one shared customer", async () => {
+    const band = await variantBySku("WRB-BAND-OLIVE");
+    await adjustStock(owner, { variantId: band.id, quantity: 2, reason: "OPENING_BALANCE" });
+    const tokens = await Promise.all([cartWith([["WRB-BAND-OLIVE", 1]]), cartWith([["WRB-BAND-OLIVE", 1]])]);
+    const results = await Promise.allSettled(tokens.map((t) => order(t, { phone: "01933000777" })));
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await db.customer.count({ where: { businessId, phoneE164: "+8801933000777" } })).toBe(1);
+    expect(await db.order.count({ where: { businessId, customer: { phoneE164: "+8801933000777" } } })).toBe(2);
   });
 
   it("enforces coupon usage limits under concurrency", async () => {

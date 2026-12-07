@@ -9,6 +9,11 @@ export async function readCartToken(): Promise<string | null> {
   return value && /^[A-Za-z0-9_-]{20,64}$/.test(value) ? value : null;
 }
 
+/** On sign-out, so the next person on this browser starts with an empty cart. The account keeps its cart. */
+export async function clearCartToken(): Promise<void> {
+  (await cookies()).delete(CART_COOKIE);
+}
+
 /** httpOnly, SameSite=Lax, 60 days; Secure outside development. Only callable from server actions/route handlers. */
 export async function writeCartToken(token: string) {
   const { APP_ENV } = env();

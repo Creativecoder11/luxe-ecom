@@ -10,14 +10,17 @@ import { Sparkline } from "@/components/admin/charts/sparkline";
 import { DeltaChip, KpiCard } from "@/components/admin/kpi-card";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
-import { Badge, Card } from "@/components/ui/display";
+import { buttonVariants } from "@/components/ui/button";
+import { Alert, Badge, Card } from "@/components/ui/display";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils/cn";
+import { getWorkQueue } from "@/modules/home/work-queue.service";
 import { can, type StaffActor } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
 import {
   getCatalogCounts,
   getCustomerSummary,
+  getFigureScope,
   getMonthlyTrends,
   getOrdersByChannel,
   getOrderStatusSummary,
@@ -26,8 +29,12 @@ import {
   getTopProducts,
   getYearlyTotals,
 } from "@/modules/reports/dashboard";
+import { getDeliveryRates } from "@/modules/reports/courier-report";
 import { MONTH_LABELS, parseRange, RANGE_LABEL, type RangeKey } from "@/modules/reports/definitions";
+import { METRICS } from "@/modules/reports/report-definitions";
 import { RangeTabs } from "./range-tabs";
+import { StaffHome } from "./staff-home";
+import { WorkQueue } from "./work-queue";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -38,48 +45,6 @@ const count = (n: number) => new Intl.NumberFormat("en-IN").format(n);
 /** States which period a widget covers; the range itself is chosen once, in the page header. */
 function PeriodBadge({ range }: { range: RangeKey }) {
   return <Badge>{RANGE_LABEL[range]}</Badge>;
-}
-
-type AttentionTone = "warning" | "danger";
-
-function AttentionItem({ href, label, value, tone }: { href: string; label: string; value: number; tone: AttentionTone }) {
-  const active = value > 0;
-  return (
-    <Link
-      href={href}
-      className={cn(
-        "flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm transition-colors",
-        !active && "border-border bg-surface text-muted-foreground hover:border-border-strong",
-        active && tone === "warning" && "border-warning/25 bg-warning-soft text-warning hover:border-warning/50",
-        active && tone === "danger" && "border-danger/25 bg-danger-soft text-danger hover:border-danger/50",
-      )}
-    >
-      <span className="font-medium">{label}</span>
-      <span className="flex items-center gap-1.5 font-display text-lg font-bold tabular-nums">
-        {count(value)}
-        <ArrowRight className="size-4" aria-hidden="true" />
-      </span>
-    </Link>
-  );
-}
-
-function NeedsAttention({ awaiting, outOfStock, lowStock }: { awaiting: number; outOfStock: number; lowStock: number }) {
-  return (
-    <section aria-labelledby="attention-heading" className="mb-6">
-      <h2 id="attention-heading" className="mb-2 font-sans text-sm font-medium tracking-normal text-muted-foreground">
-        Needs attention
-      </h2>
-      {awaiting + outOfStock + lowStock === 0 ? (
-        <p className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-muted-foreground">Nothing needs attention right now.</p>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <AttentionItem href="/admin/orders?status=PENDING_CONFIRMATION" label="Awaiting confirmation" value={awaiting} tone="warning" />
-          <AttentionItem href="/admin/inventory?filter=out" label="Out of stock" value={outOfStock} tone="danger" />
-          <AttentionItem href="/admin/inventory?filter=low" label="Low stock" value={lowStock} tone="warning" />
-        </div>
-      )}
-    </section>
-  );
 }
 
 function DashCard({ title, action, children, className }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
@@ -123,15 +88,14 @@ function StatBadge({ label, value, tone }: { label: string; value: number; tone:
   );
 }
 
-function CountCard({ icon, title, value, rows, href }: { icon: ReactNode; title: string; value: number; rows: ReactNode; href: string }) {
+/** `href` is null when the signed-in role cannot open the module. */
+function CountCard({ icon, title, value, rows, href }: { icon: ReactNode; title: string; value: number; rows: ReactNode; href: string | null }) {
   return (
     <section className="flex min-w-0 items-center gap-4 rounded-2xl border border-border bg-surface p-5 shadow-card" aria-label={title}>
       <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#1570ef] text-white">{icon}</span>
       <div className="min-w-0 flex-1">
         <h2 className="font-sans text-sm font-medium tracking-normal">
-          <Link href={href} className="hover:underline">
-            {title}
-          </Link>
+          {href ? <Link href={href} className="hover:underline">{title}</Link> : title}
         </h2>
         <p className="font-display text-2xl font-bold">{String(value).padStart(2, "0")}</p>
       </div>
@@ -142,31 +106,27 @@ function CountCard({ icon, title, value, rows, href }: { icon: ReactNode; title:
 
 async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
   const actor: StaffActor = await requireStaff();
-  if (!can(actor, "reports.view")) {
-    return (
-      <>
-        <AdminPageHeader title={`Welcome, ${actor.name}`} description={`Signed in as ${actor.roleName}.`} />
-        <p className="text-sm text-muted-foreground">Use the navigation to open the modules your role can access.</p>
-      </>
-    );
-  }
+  if (!can(actor, "reports.view")) return <StaffHome actor={actor} />;
   const params = await searchParams;
   // One range for every widget (header control). Charts with a fixed period say so in their title.
   const range = parseRange(params.range, "month");
-  const [sales, customers, trends, years, channels, status, allTimeStatus, catalog, topCategories, topProducts] = await Promise.all([
+  const [scope, work, sales, customers, trends, years, channels, status, catalog, topCategories, topProducts, delivery] = await Promise.all([
+    getFigureScope(actor),
+    getWorkQueue(actor),
     getSalesSummary(actor, range),
     getCustomerSummary(actor, range),
     getMonthlyTrends(actor),
     getYearlyTotals(actor),
     getOrdersByChannel(actor, range),
     getOrderStatusSummary(actor, range),
-    // "Needs attention" counts every pending order, however old, not just this period's.
-    range === "all" ? null : getOrderStatusSummary(actor, "all"),
     getCatalogCounts(actor),
     getTopCategories(actor, range),
     getTopProducts(actor, range),
+    can(actor, "couriers.view") ? getDeliveryRates(actor, range) : null,
   ]);
-  const awaiting = (allTimeStatus ?? status).awaiting;
+  const seeOrders = can(actor, "orders.view");
+  const seeCatalog = can(actor, "catalog.view");
+  const seePurchasing = can(actor, "purchasing.view");
   const monthLabels = trends.map((t) => MONTH_LABELS[t.month]!);
   const yearRevenue = trends.reduce((s, t) => s + t.websiteMinor + t.otherMinor, 0);
   const channelTotal = channels.reduce((s, c) => s + c.orders, 0);
@@ -177,10 +137,22 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
       <AdminPageHeader
         title="Dashboard"
         description="Computed from your orders, customers, catalog and stock. Sales exclude drafts and cancelled orders; times are Bangladesh time."
-        actions={<RangeTabs value={range} />}
+        actions={
+          <>
+            <RangeTabs value={range} />
+            <Link href="/admin/reports" className={buttonVariants({ variant: "outline" })}>View reports</Link>
+          </>
+        }
       />
 
-      <NeedsAttention awaiting={awaiting} outOfStock={catalog.stock.outOfStock} lowStock={catalog.stock.lowStock} />
+      {scope.assignedOnly || scope.warehousesOnly ? (
+        <Alert tone="info" className="mb-4">
+          {scope.assignedOnly ? "Your assigned records only. Figures cover orders and customer records assigned to you. " : ""}
+          {scope.warehousesOnly ? "Stock figures cover the warehouses your account may use." : ""}
+        </Alert>
+      ) : null}
+
+      <WorkQueue items={work} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
@@ -188,7 +160,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           value={money(sales.revenue.value)}
           delta={sales.revenue.delta}
           sparkline={<Sparkline values={trends.map((t) => t.websiteMinor + t.otherMinor)} label="Gross sales by month this year" />}
-          definition={`${RANGE_LABEL[range]} · excludes drafts and cancelled orders`}
+          definition={`${RANGE_LABEL[range]} · order totals with delivery, after discounts · excludes drafts and cancelled orders`}
         />
         <KpiCard label="Orders" value={count(sales.orders.value)} delta={sales.orders.delta} definition={`${RANGE_LABEL[range]} · all channels`} />
         <KpiCard label="Average order value" value={money(sales.aov.value)} delta={sales.aov.delta} definition={`${RANGE_LABEL[range]} · gross sales ÷ orders`} />
@@ -212,7 +184,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
             </p>
           ) : null}
           {canSeeFinance ? (
-            <Link href="/admin/finance" className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+            <Link href="/admin/reports/finance" className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline">
               View financial report <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           ) : null}
@@ -233,7 +205,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
             <div>
               <dt className="text-sm text-muted-foreground">Cart abandonment</dt>
               <dd className="font-display text-xl font-bold tabular-nums">{customers.cartAbandonmentPercent === null ? "—" : `${customers.cartAbandonmentPercent}%`}</dd>
-              <dd className="text-xs text-subtle-foreground">Carts idle 1h+ vs website orders</dd>
+              <dd className="text-xs text-subtle-foreground">{scope.assignedOnly ? "Not available for assigned records" : "Carts idle 1h+ vs website orders"}</dd>
             </div>
             <div>
               <dt className="text-sm text-muted-foreground">Repeat purchase</dt>
@@ -292,10 +264,26 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
               { label: "Cancelled / returned / failed", value: status.closed, color: NEUTRAL_COLOR },
             ]}
           />
-          {status.awaiting > 0 ? (
+          {status.awaiting > 0 && seeOrders ? (
             <Link href="/admin/orders?status=PENDING_CONFIRMATION" className="mt-3 block text-center text-xs font-semibold text-[#1570ef] hover:underline">
               {status.awaiting} awaiting confirmation →
             </Link>
+          ) : null}
+          {delivery ? (
+            <dl className="mt-4 grid grid-cols-3 gap-3 text-center">
+              {(
+                [
+                  ["Courier success", delivery.courierSuccessPercent, "courierSuccess"],
+                  ["RTO rate", delivery.rtoPercent, "rtoRate"],
+                  ["Return rate", delivery.returnPercent, "returnRate"],
+                ] as const
+              ).map(([label, value, metric]) => (
+                <div key={metric} title={METRICS[metric].definition}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="font-display text-xl font-bold tabular-nums">{value === null ? "—" : `${value}%`}</dd>
+                </div>
+              ))}
+            </dl>
           ) : null}
         </DashCard>
         <DashCard title="Sales overview · this year" className="lg:col-span-2">
@@ -335,20 +323,22 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           ) : (
             <NotTracked>No purchase orders yet.</NotTracked>
           )}
-          <div className="mt-6 grid grid-cols-2 gap-3">
-            <Link href="/admin/purchasing/suppliers" className="rounded-full bg-[#1570ef] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#175cd3]">
-              All suppliers
-            </Link>
-            <Link href="/admin/purchasing" className="rounded-full bg-[#b2d1fb] py-2.5 text-center text-sm font-semibold text-[#0b4fb3] hover:bg-[#9cc4fa]">
-              Purchase orders
-            </Link>
-          </div>
+          {seePurchasing ? (
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <Link href="/admin/purchasing/suppliers" className="rounded-full bg-[#1570ef] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#175cd3]">
+                All suppliers
+              </Link>
+              <Link href="/admin/purchasing" className="rounded-full bg-[#b2d1fb] py-2.5 text-center text-sm font-semibold text-[#0b4fb3] hover:bg-[#9cc4fa]">
+                Purchase orders
+              </Link>
+            </div>
+          ) : null}
         </DashCard>
         <CountCard
           icon={<Boxes className="size-5" aria-hidden="true" />}
           title="Total products"
           value={catalog.products.total}
-          href="/admin/catalog/products"
+          href={seeCatalog ? "/admin/catalog/products" : null}
           rows={
             <>
               <StatBadge label="Published" value={catalog.products.active} tone="blue" />
@@ -360,7 +350,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           icon={<Award className="size-5" aria-hidden="true" />}
           title="Total brands"
           value={catalog.brands.total}
-          href="/admin/catalog/brands"
+          href={seeCatalog ? "/admin/catalog/brands" : null}
           rows={
             <>
               <StatBadge label="Active" value={catalog.brands.active} tone="blue" />
@@ -372,7 +362,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           icon={<LayoutGrid className="size-5" aria-hidden="true" />}
           title="Total categories"
           value={catalog.categories.total}
-          href="/admin/catalog/categories"
+          href={seeCatalog ? "/admin/catalog/categories" : null}
           rows={
             <>
               <StatBadge label="Top level" value={catalog.categories.topLevel} tone="blue" />
@@ -384,7 +374,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
           icon={<PackageX className="size-5" aria-hidden="true" />}
           title="Out of stock"
           value={catalog.stock.outOfStock}
-          href="/admin/inventory?filter=out"
+          href={can(actor, "inventory.view") ? "/admin/inventory?filter=out" : null}
           rows={
             <>
               <StatBadge label="Out of stock" value={catalog.stock.outOfStock} tone="red" />
@@ -454,7 +444,7 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
                         </span>
                       </td>
                       <td className="py-2.5">
-                        {p.productId ? (
+                        {p.productId && seeCatalog ? (
                           <Link href={`/admin/catalog/products/${p.productId}`} className="hover:underline">
                             {p.title}
                           </Link>
@@ -463,8 +453,8 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Params> }) {
                         )}
                       </td>
                       <td className="py-2.5 text-right tabular-nums">{count(p.units)}</td>
-                      <td className="py-2.5 text-right text-muted-foreground" title="Product reviews are not built yet">
-                        —
+                      <td className="py-2.5 text-right tabular-nums" title={p.rating ? `${p.rating.count} approved review${p.rating.count === 1 ? "" : "s"}` : "No approved reviews"}>
+                        {p.rating ? `${p.rating.average} (${count(p.rating.count)})` : "—"}
                       </td>
                       <td className="py-2.5 text-right tabular-nums">{money(p.revenueMinor)}</td>
                     </tr>

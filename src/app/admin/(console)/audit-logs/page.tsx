@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -32,16 +32,22 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
   const actor = await requireStaff();
   if (!can(actor, "audit.view")) return <AccessDenied permission="audit.view" />;
   const sp = await searchParams;
-  const filters = { entityType: first(sp.entityType), action: first(sp.action), page: Number(first(sp.page) ?? 1) || 1 };
+  const filters = { entityType: first(sp.entityType), action: first(sp.action), entityId: first(sp.entityId), actorId: first(sp.actor), correlationId: first(sp.request), from: first(sp.from), to: first(sp.to), page: Number(first(sp.page) ?? 1) || 1 };
   const result = await listAuditLogs(actor, filters);
   const query = new URLSearchParams();
-  if (filters.entityType) query.set("entityType", filters.entityType);
-  if (filters.action) query.set("action", filters.action);
+  for (const [key, value] of Object.entries({ entityType: filters.entityType, action: filters.action, entityId: filters.entityId, actor: filters.actorId, request: filters.correlationId, from: filters.from, to: filters.to })) if (value) query.set(key, value);
+  const filtered = query.size > 0;
 
   return (
     <>
-      <AdminPageHeader title="Audit log" description="Append-only record of privileged actions. Entries cannot be edited or deleted." />
-      <form className="mb-4 flex flex-col gap-2 sm:flex-row" role="search" aria-label="Filter audit log">
+      <AdminPageHeader
+        title="Audit log"
+        description="Append-only record of privileged actions. Entries cannot be edited or deleted."
+        actions={can(actor, "audit.export") ? <a href={`/admin/audit-logs/export?${query}`} className={buttonVariants({ variant: "outline" })}><Download aria-hidden="true" /> Export CSV</a> : undefined}
+      />
+      <form className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" role="search" aria-label="Filter audit log">
+        {filters.entityId ? <input type="hidden" name="entityId" value={filters.entityId} /> : null}
+        {filters.correlationId ? <input type="hidden" name="request" value={filters.correlationId} /> : null}
         <label htmlFor="audit-entity" className="sr-only">Entity type</label>
         <Select id="audit-entity" name="entityType" defaultValue={filters.entityType ?? ""} className="sm:w-48">
           <option value="">All entities</option>
@@ -51,11 +57,23 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
         </Select>
         <label htmlFor="audit-action" className="sr-only">Action starts with</label>
         <Input id="audit-action" name="action" placeholder="Action, e.g. staff." defaultValue={filters.action ?? ""} className="sm:w-64" />
+        <label htmlFor="audit-actor" className="sr-only">Staff member</label>
+        <Select id="audit-actor" name="actor" defaultValue={filters.actorId ?? ""} className="sm:w-44">
+          <option value="">Anyone</option>
+          {result.staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </Select>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          From <Input type="date" name="from" defaultValue={filters.from ?? ""} className="w-40" />
+        </label>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          To <Input type="date" name="to" defaultValue={filters.to ?? ""} className="w-40" />
+        </label>
         <button type="submit" className={buttonVariants({ variant: "outline" })}>Filter</button>
+        {filtered ? <Link href="/admin/audit-logs" className={buttonVariants({ variant: "ghost" })}>Clear</Link> : null}
       </form>
 
       {result.rows.length === 0 ? (
-        <EmptyState title="No audit entries match" />
+        <EmptyState title={filtered ? "No audit entries match" : "No audit entries yet"} description={filtered ? "Try different filters." : undefined} />
       ) : (
         <Card>
           <Table>
@@ -85,7 +103,7 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
                   <Td><code className="text-xs">{row.action}</code></Td>
                   <Td className="text-xs">
                     {row.entityType}
-                    {row.entityId ? <span className="block font-mono text-subtle-foreground">{row.entityId}</span> : null}
+                    {row.entityId ? <Link href={`/admin/audit-logs?${new URLSearchParams({ entityType: row.entityType, entityId: row.entityId })}`} title="Show every entry for this record" className="block font-mono text-subtle-foreground hover:underline">{row.entityId}</Link> : null}
                   </Td>
                   <Td className="max-w-md text-xs">
                     {row.reason ? <p className="mb-1">Reason: {row.reason}</p> : null}
@@ -100,6 +118,7 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
                       </details>
                     ) : null}
                     {row.ipAddress ? <p className="text-subtle-foreground">IP {row.ipAddress}</p> : null}
+                    {row.correlationId ? <Link href={`/admin/audit-logs?${new URLSearchParams({ request: row.correlationId })}`} title="Show every entry of this request or job" className="block font-mono text-subtle-foreground hover:underline">Request {row.correlationId.slice(0, 8)}</Link> : null}
                   </Td>
                 </Tr>
               ))}

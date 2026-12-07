@@ -2,6 +2,7 @@ import "server-only";
 import type { OrderSource } from "@/generated/prisma/client";
 import { db } from "@/lib/db/client";
 import { assertCan, type StaffActor } from "@/modules/identity/actor";
+import { orderScopeWhere } from "@/modules/identity/scope";
 
 export interface ChannelStats {
   source: OrderSource;
@@ -14,7 +15,7 @@ export interface ChannelStats {
 export async function getChannelStats(actor: StaffActor): Promise<Map<OrderSource, ChannelStats>> {
   assertCan(actor, "orders.view");
   const since = new Date(Date.now() - 30 * 86_400_000);
-  const base = { businessId: actor.businessId, status: { not: "CANCELLED" as const } };
+  const base = { AND: [await orderScopeWhere(actor)], businessId: actor.businessId, status: { not: "CANCELLED" as const } };
   const [all, recent] = await Promise.all([
     db.order.groupBy({ by: ["source"], where: base, _count: { _all: true }, _sum: { totalMinor: true } }),
     db.order.groupBy({ by: ["source"], where: { ...base, placedAt: { gte: since } }, _count: { _all: true } }),

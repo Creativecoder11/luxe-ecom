@@ -1,9 +1,10 @@
 import { ArrowUp, Banknote } from "lucide-react";
 import Link from "next/link";
 import { siteConfig } from "@/config/site";
-import { getListingItemsByIds, getNewestProducts, getStorefrontNav } from "@/modules/catalog/storefront";
+import { getListingItemsByIds, getNewestProducts, getPublishedCollections, getStorefrontNav } from "@/modules/catalog/storefront";
 import { CONTENT_FALLBACKS } from "@/modules/content/schema";
 import { getHomepageContent } from "@/modules/content/content.service";
+import { getPublishedPages } from "@/modules/content/page.service";
 import { getBestSellerIds, getPublicDeliveryInfo } from "@/modules/content/storefront-data";
 import { NewsletterForm } from "./newsletter-form";
 import { SocialLinks } from "./social-icons";
@@ -16,6 +17,8 @@ const quickLinks = [
   { label: "Shipping & returns", href: "/shipping-returns" },
   { label: "My account", href: "/account" },
   { label: "Track my orders", href: "/account/orders" },
+  { label: "Track an order", href: "/track-order" },
+  { label: "Contact us", href: "/contact" },
 ] as const;
 
 function Column({ title, links }: { title: string; links: { label: string; href: string }[] }) {
@@ -44,7 +47,20 @@ async function popularProducts() {
 }
 
 export async function StorefrontFooter() {
-  const [categories, content, popular, delivery] = await Promise.all([getStorefrontNav(), getHomepageContent(), popularProducts(), getPublicDeliveryInfo()]);
+  const [categories, content, popular, delivery, collections, pages] = await Promise.all([
+    getStorefrontNav(),
+    getHomepageContent(),
+    popularProducts(),
+    getPublicDeliveryInfo(),
+    getPublishedCollections(),
+    getPublishedPages(),
+  ]);
+  const pageLinks = pages.filter((p) => p.showInFooter).slice(0, 12).map((p) => ({ label: p.title, href: `/pages/${p.slug}` }));
+  // Curated collections first, then top-level categories.
+  const collectionLinks = [
+    ...collections.slice(0, 4).map((c) => ({ label: c.name, href: `/collections/${c.slug}` })),
+    ...categories.map((c) => ({ label: c.name, href: `/categories/${c.slug}` })),
+  ].slice(0, 8);
   const marquee = content.marquee.length ? content.marquee : categories.map((c) => c.name);
   const newsletter = {
     title: content.newsletter.title || CONTENT_FALLBACKS.newsletter.title,
@@ -70,8 +86,8 @@ export async function StorefrontFooter() {
       ) : null}
       <footer className="mt-auto bg-[#111] text-white">
         <div className="mx-auto grid max-w-[90rem] gap-12 px-4 py-14 sm:px-8 md:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.45fr] lg:px-20">
-          <Column title="Quick links" links={[...quickLinks]} />
-          <Column title="Collections" links={categories.slice(0, 8).map((c) => ({ label: c.name, href: `/categories/${c.slug}` }))} />
+          <Column title="Quick links" links={[...quickLinks, ...pageLinks]} />
+          <Column title="Collections" links={collectionLinks} />
           <Column title={popular.title} links={popular.items.map((p) => ({ label: p.title, href: `/products/${p.slug}` }))} />
           <div>
             <h2 className="font-display text-[0.9375rem] font-bold">{newsletter.title}</h2>

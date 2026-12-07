@@ -8,7 +8,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { ORDER_STATUS_LABEL } from "@/modules/orders/labels";
 import type { PaymentOperation } from "@/modules/payments/transitions";
-import { addOrderNoteAction, bulkOrderStatusAction, changeOrderStatusAction, issueInvoiceAction, paymentOperationAction, updateTrackingAction } from "./actions";
+import { addOrderNoteAction, bulkOrderStatusAction, changeOrderStatusAction, issueInvoiceAction, paymentOperationAction, reReserveStockAction, updateTrackingAction } from "./actions";
 
 /** Next-step buttons; shipping and cancelling ask for the details they need first. */
 export function StatusChangeForm({ orderId, next, courierName, trackingCode }: { orderId: string; next: string[]; courierName: string | null; trackingCode: string | null }) {
@@ -124,6 +124,17 @@ export function PaymentForm({ orderId, operations }: { orderId: string; operatio
       </form>
       <FormAlert state={state} />
     </div>
+  );
+}
+
+export function ReReserveStockForm({ orderId }: { orderId: string }) {
+  const [state, formAction] = useActionState(reReserveStockAction, null);
+  return (
+    <form action={formAction} className="mt-2 space-y-2">
+      <input type="hidden" name="orderId" value={orderId} />
+      <SubmitButton size="sm" variant="outline" pendingLabel="Reserving…">Re-reserve stock</SubmitButton>
+      <FormAlert state={state} />
+    </form>
   );
 }
 

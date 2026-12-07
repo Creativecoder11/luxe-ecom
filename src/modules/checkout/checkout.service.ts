@@ -5,21 +5,37 @@ import { Prisma } from "@/generated/prisma/client";
 import { findDistrict } from "@/lib/bd-geo";
 import { db, HEAVY_TRANSACTION } from "@/lib/db/client";
 import { nextSequenceValue } from "@/lib/db/sequence";
+import { transientDbErrorCode } from "@/lib/db/transient";
+import { logger } from "@/lib/logging/logger";
 import { ValidationError } from "@/lib/errors";
 import { formatMoney } from "@/lib/money";
 import { normalizeBdMobile } from "@/lib/phone";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { getCartView } from "@/modules/cart/cart.service";
 import { resolveOrderCustomer } from "@/modules/customers/customer.service";
+import { recordOrderAttribution } from "@/modules/attribution/attribution.service";
+import type { Attribution } from "@/modules/attribution/rules";
+import { blockedTitles } from "@/modules/catalog/restriction-rules";
+import { getProductRestrictions } from "@/modules/catalog/restriction.service";
 import { applyMovement, getDefaultWarehouseId, InsufficientStockError } from "@/modules/inventory/ledger";
+import { expandStockLines, loadStockComposition, unitCostOf } from "@/modules/inventory/stock-lines";
 import { getCommerceSettings, resolveZone } from "@/modules/settings/commerce.service";
 import { CouponError, findUsableCoupon } from "./coupon.service";
+
+/** Unconfirmed website orders one mobile number may have at a time: anonymous orders hold stock until staff confirm. */
+const MAX_UNCONFIRMED_PER_PHONE = 10;
+
+/** "Md.Karim" is a name; "evil.com", "www.x" and "http://x" are not. */
+export function looksLikeLink(value: string): boolean {
+  return /[/:@<>]|www\.|\.(com|net|org|info|biz|xyz|top|bd|io|co|me|ly|tk|ml|link|shop|site|online|club|app|dev)\b/i.test(value);
+}
 
 /** A checkout problem the customer can fix; field errors (district, payment) reach the form. */
 export class CheckoutError extends ValidationError {}
 
 export const checkoutSchema = z.object({
-  name: z.string().trim().min(2, "Enter the recipient's name").max(120),
+  // The name is repeated in messages from the store, so it must not carry a link.
+  name: z.string().trim().min(2, "Enter the recipient's name").max(120).refine((v) => !looksLikeLink(v), "Enter a name without links"),
   phone: z.string().trim().min(1, "Enter a mobile number"),
   email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().default(""),
   district: z.string().min(1, "Choose a district"),
@@ -50,7 +66,7 @@ export function orderDateKey(now = new Date()): string {
  * "order.placed" outbox event commit atomically. Re-submitting the same idempotency key returns
  * the existing order instead of creating a duplicate.
  */
-export async function placeOrder(context: { businessId: string; cartToken: string | null; userId: string | null }, raw: unknown): Promise<PlacedOrder> {
+export async function placeOrder(context: { businessId: string; cartToken: string | null; userId: string | null; attribution?: Attribution | null }, raw: unknown): Promise<PlacedOrder> {
   const input = checkoutSchema.parse(raw);
   const { businessId } = context;
 
@@ -61,6 +77,9 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
   if (!phone.ok) throw new ValidationError("Enter a valid Bangladesh mobile number.", { phone: "Enter a valid Bangladesh mobile number, e.g. 01712345678" });
   const district = findDistrict(input.district);
   if (!district) throw new ValidationError("Choose a district.", { district: "Choose a district" });
+  await consumeRateLimit(db, RATE_LIMITS.checkoutByPhone, phone.e164);
+  const unconfirmed = await db.order.count({ where: { businessId, contactPhoneE164: phone.e164, source: "WEBSITE", status: "PENDING_CONFIRMATION" } });
+  if (unconfirmed >= MAX_UNCONFIRMED_PER_PHONE) throw new CheckoutError("This mobile number already has several orders waiting for confirmation. We will call about those first.");
 
   const settings = await getCommerceSettings(db, businessId);
   if (!context.userId && !settings.guestCheckoutEnabled) throw new CheckoutError("Please sign in to place an order.");
@@ -77,7 +96,13 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
     throw new CheckoutError(`Cash on Delivery is available for orders up to ${formatMoney(settings.codMaxOrderMinor)}.`);
   }
 
+  const blocked = blockedTitles(view.lines, await getProductRestrictions(businessId, view.lines.map((l) => l.productId)), district.code);
+  if (blocked.length) throw new CheckoutError(`These items cannot be delivered to ${district.name}: ${blocked.join(", ")}.`, { district: "Some items cannot be delivered here" });
+
   const warehouseId = await getDefaultWarehouseId(db, businessId);
+  // Stock is held on component variants (a bundle is sold as one unit and stocked as its components).
+  const composition = await loadStockComposition(db, businessId, view.lines.map((l) => l.variantId));
+  const stockLines = expandStockLines(view.lines, composition);
   const publicToken = randomBytes(24).toString("base64url");
   const shippingAddress = {
     recipientName: input.name,
@@ -90,12 +115,16 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
     addressLine: input.addressLine,
   };
 
+  let orderId = null as string | null;
+  let placed: PlacedOrder;
   try {
-    return await db.$transaction(async (tx) => {
+    placed = await db.$transaction(async (tx) => {
       const customer = await resolveOrderCustomer(tx, businessId, { name: input.name, phoneE164: phone.e164, email: input.email || null, userId: context.userId });
 
       let coupon = null;
       if (view.couponCode && pricing.couponApplied) {
+        // Locked before the per-customer count, so two checkouts at once cannot both see it unused.
+        await tx.$queryRaw`SELECT "id" FROM "coupons" WHERE "businessId" = ${businessId} AND "code" = ${view.couponCode} FOR UPDATE`;
         coupon = await findUsableCoupon(tx, businessId, view.couponCode, customer.id);
         // Guarded increment: concurrent checkouts cannot exceed the usage limit.
         const claimed = await tx.$executeRaw`
@@ -149,7 +178,7 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
                 taxRateBasisPoints: line.taxRateBasisPoints,
                 taxMinor: p.taxMinor,
                 lineTotalMinor: p.lineTotalMinor,
-                unitCostMinor: line.unitCostMinor,
+                unitCostMinor: unitCostOf(composition.get(line.variantId)!),
               };
             }),
           },
@@ -158,10 +187,9 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
         },
       });
 
-      // Reserve stock for every tracked line; collect all shortages before failing.
-      const short: string[] = [];
-      for (const line of view.lines) {
-        if (line.available === null) continue;
+      // Reserve stock for every tracked stock line; collect all shortages before failing.
+      const short = new Set<string>();
+      for (const line of stockLines) {
         try {
           await applyMovement(tx, {
             businessId,
@@ -176,11 +204,13 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
           });
           await tx.stockReservation.create({ data: { orderId: order.id, variantId: line.variantId, warehouseId, quantity: line.quantity } });
         } catch (error) {
-          if (error instanceof InsufficientStockError) short.push(line.variantTitle ? `${line.productTitle} (${line.variantTitle})` : line.productTitle);
-          else throw error;
+          if (!(error instanceof InsufficientStockError)) throw error;
+          for (const sold of view.lines) {
+            if (line.soldVariantIds.includes(sold.variantId)) short.add(sold.variantTitle ? `${sold.productTitle} (${sold.variantTitle})` : sold.productTitle);
+          }
         }
       }
-      if (short.length) throw new CheckoutError(`Sorry, these items just sold out or have fewer units left: ${short.join(", ")}. Please update your cart.`);
+      if (short.size) throw new CheckoutError(`Sorry, these items just sold out or have fewer units left: ${[...short].join(", ")}. Please update your cart.`);
 
       if (coupon) await tx.couponRedemption.create({ data: { couponId: coupon.id, orderId: order.id, customerId: customer.id, discountMinor: pricing.discountMinor } });
       await tx.outboxEvent.create({
@@ -188,6 +218,7 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
       });
       await tx.cartItem.deleteMany({ where: { cartId: view.cartId! } });
       await tx.cart.update({ where: { id: view.cartId! }, data: { couponCode: null } });
+      orderId = order.id;
       return { publicToken, number, existing: false };
     }, HEAVY_TRANSACTION);
   } catch (error) {
@@ -196,8 +227,18 @@ export async function placeOrder(context: { businessId: string; cartToken: strin
       const winner = await db.order.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { publicToken: true, number: true } });
       if (winner) return { ...winner, existing: true };
     }
+    // Load or connectivity (pool wait, transaction start timeout, deadlock): the transaction rolled back,
+    // so nothing was saved. Resubmitting with the same idempotency key is safe.
+    const transient = transientDbErrorCode(error);
+    if (transient) {
+      logger.warn({ code: transient, businessId }, "checkout.transient_db_error");
+      throw Object.assign(new CheckoutError("We couldn't place your order because the store is very busy right now. Nothing was saved. Please press Place order again."), { cause: error });
+    }
     throw error;
   }
+  // After the commit and best effort: a missing campaign record never affects an order.
+  if (orderId && context.attribution) await recordOrderAttribution(orderId, context.attribution);
+  return placed;
 }
 
 /** Order summary for the confirmation page, looked up by its unguessable token. */
@@ -209,10 +250,13 @@ export async function getOrderByPublicToken(businessId: string, token: string) {
   });
 }
 
-/** Orders the signed-in customer placed themselves (never matched by phone; see customer.service). */
+/**
+ * Orders the signed-in customer placed themselves (D-033). Never through the customer record: it is keyed by a
+ * phone number nobody verified, so someone could claim a number first and read its later orders.
+ */
 export async function listOrdersForUser(businessId: string, userId: string) {
   return db.order.findMany({
-    where: { businessId, OR: [{ placedByUserId: userId }, { customer: { userId } }] },
+    where: { businessId, placedByUserId: userId },
     orderBy: { placedAt: "desc" },
     take: 100,
     include: { items: { select: { quantity: true } } },
@@ -221,8 +265,13 @@ export async function listOrdersForUser(businessId: string, userId: string) {
 
 export async function getOrderForUser(businessId: string, userId: string, number: string) {
   return db.order.findFirst({
-    where: { businessId, number, OR: [{ placedByUserId: userId }, { customer: { userId } }] },
-    include: { items: { orderBy: { id: "asc" } }, history: { orderBy: { createdAt: "asc" } } },
+    where: { businessId, number, placedByUserId: userId },
+    include: {
+      items: { orderBy: { id: "asc" } },
+      history: { orderBy: { createdAt: "asc" } },
+      // Gate 6: the live shipment's status only (no staff notes or exceptions).
+      shipments: { where: { cancelledAt: null }, take: 1, select: { status: true, lastEventAt: true } },
+    },
   });
 }
 
@@ -248,9 +297,10 @@ export async function quoteCheckout(businessId: string, cartToken: string | null
   const zone = district ? await resolveZone(db, businessId, district.code) : null;
   const view = await getCartView(db, businessId, cartToken, { zone, paymentMethod: zone ? "COD" : null });
   const p = view.pricing;
+  const blocked = district ? blockedTitles(view.lines, await getProductRestrictions(businessId, view.lines.map((l) => l.productId)), district.code) : [];
   const codAvailable = !!zone && settings.codEnabled && zone.codEnabled && (settings.codMaxOrderMinor === null || p.totalMinor <= settings.codMaxOrderMinor);
   return {
-    deliverable: !!zone,
+    deliverable: !!zone && blocked.length === 0,
     codAvailable,
     zoneName: zone?.name ?? null,
     estimate: zone?.estimate ?? null,
@@ -265,6 +315,8 @@ export async function quoteCheckout(businessId: string, cartToken: string | null
       ? null
       : !zone
         ? `Sorry, we do not deliver to ${district.name} yet.`
+        : blocked.length
+        ? `These items cannot be delivered to ${district.name}: ${blocked.join(", ")}. Remove them from your cart or choose another district.`
         : !codAvailable
           ? settings.codMaxOrderMinor !== null && p.totalMinor > settings.codMaxOrderMinor
             ? `Cash on Delivery is available for orders up to ${formatMoney(settings.codMaxOrderMinor)}.`

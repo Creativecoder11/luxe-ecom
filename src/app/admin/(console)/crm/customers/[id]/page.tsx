@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { Suspense } from "react";
 import { AccessDenied } from "@/components/admin/access-denied";
 import { ActionForm } from "@/components/admin/action-form";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
+import { buttonVariants } from "@/components/ui/button";
 import { Badge, Card, CardHeader, CardTitle } from "@/components/ui/display";
 import { NotFoundError } from "@/lib/errors";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { recordPiiAccess } from "@/modules/audit/pii";
 import { CONSENT_CHANNELS, CONSENT_PURPOSES, getCustomer360, listAssignableStaff } from "@/modules/crm/customer-360";
 import { taskDueState } from "@/modules/crm/rules";
 import { TASK_STATUS_LABEL } from "@/modules/crm/work.service";
@@ -35,8 +38,10 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
+  after(() => recordPiiAccess(actor, "Customer", c.id));
   const manage = can(actor, "customers.manage");
   const support = can(actor, "support.manage");
+  const mayOpen = (href: string) => (href.startsWith("/admin/orders/") ? can(actor, "orders.view") : href.startsWith("/admin/returns/") ? can(actor, "returns.manage") : href.startsWith("/admin/support/") ? can(actor, "support.view") : true);
   const staff = manage ? await listAssignableStaff(actor) : [];
   const consentOf = (ch: string, p: string) => c.consents.find((x) => x.channel === ch && x.purpose === p);
   const openTasks = c.tasks.filter((t) => t.status === "OPEN" || t.status === "IN_PROGRESS");
@@ -46,6 +51,12 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
       <AdminPageHeader
         title={c.name}
         description={<span className="flex flex-wrap items-center gap-2"><span className="font-mono">{c.phoneDisplay}</span>{c.tags.map((t) => <Badge key={t.tagId} tone={t.tag.tone as Tone}>{t.tag.name}</Badge>)}{c.userId ? <Badge tone="info">Has account</Badge> : null}</span>}
+        actions={
+          <>
+            <Link href="/admin/crm/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>All customers</Link>
+            {can(actor, "orders.create") ? <Link href="/admin/orders/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New order</Link> : null}
+          </>
+        }
       />
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -53,6 +64,7 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
           ["Spent", formatMoney(c.stats.spentMinor)],
           ["Delivery success", c.stats.deliveryRate === null ? "—" : `${c.stats.deliveryRate}%`],
           ["Customer since", c.stats.firstOrderAt ? formatDate(c.stats.firstOrderAt) : formatDate(c.createdAt)],
+          ...(c.stats.storeCreditIssuedMinor ? [["Store credit issued (use is not tracked)", formatMoney(c.stats.storeCreditIssuedMinor)]] : []),
         ].map(([label, value]) => (
           <Card key={label} className="p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-bold tabular-nums">{value}</p></Card>
         ))}
@@ -68,7 +80,7 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
                   <li key={i} className="grid grid-cols-[6.5rem_1fr] gap-3 border-l-2 border-border pl-3">
                     <span className="text-xs text-muted-foreground">{formatDateTime(e.at)}<br /><span className="font-medium">{KIND_LABEL[e.kind]}</span></span>
                     <span>
-                      {e.href ? <Link href={e.href} className="font-medium hover:underline">{e.title}</Link> : <span className="font-medium">{e.title}</span>}
+                      {e.href && mayOpen(e.href) ? <Link href={e.href} className="font-medium hover:underline">{e.title}</Link> : <span className="font-medium">{e.title}</span>}
                       {e.detail ? <span className="block whitespace-pre-line text-muted-foreground">{e.detail}</span> : null}
                     </span>
                   </li>
@@ -82,8 +94,8 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
             {c.orders.length === 0 ? <p className="px-5 pb-5 text-sm text-muted-foreground">No orders yet.</p> : (
               <ul className="divide-y divide-border px-5 pb-3 text-sm">
                 {c.orders.map((o) => (
-                  <li key={o.id} className="flex items-center justify-between gap-2 py-2">
-                    <Link href={`/admin/orders/${o.id}`} className="font-medium hover:underline">{o.number}</Link>
+                  <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                    {can(actor, "orders.view") ? <Link href={`/admin/orders/${o.id}`} className="font-medium hover:underline">{o.number}</Link> : <span className="font-medium">{o.number}</span>}
                     <span className="text-muted-foreground">{formatDate(o.placedAt)}</span>
                     <span className="tabular-nums">{formatMoney(o.totalMinor, o.currency)}</span>
                     <Badge tone={ORDER_STATUS_TONE[o.status] ?? "neutral"}>{ORDER_STATUS_LABEL[o.status]}</Badge>
@@ -124,7 +136,7 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
             <div className="space-y-3 px-5 pb-5 text-sm">
               {c.tickets.length ? (
                 <ul className="space-y-1">
-                  {c.tickets.map((t) => <li key={t.id}><Link href={`/admin/support/${t.id}`} className="font-medium hover:underline">{t.number}</Link> {t.subject} · <span className="text-muted-foreground">{TICKET_STATUS_LABEL[t.status]}</span></li>)}
+                  {c.tickets.map((t) => <li key={t.id}>{can(actor, "support.view") ? <Link href={`/admin/support/${t.id}`} className="font-medium hover:underline">{t.number}</Link> : <span className="font-medium">{t.number}</span>} {t.subject} · <span className="text-muted-foreground">{TICKET_STATUS_LABEL[t.status]}</span></li>)}
                 </ul>
               ) : <p className="text-muted-foreground">No tickets.</p>}
               {support ? (
@@ -178,11 +190,12 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
                 <ActionForm
                   action={updateCustomerAction}
                   collapsedLabel="Edit details"
-                  submitLabel="Save"
+                  submitLabel="Save details"
                   fields={[
                     { kind: "hidden", name: "customerId", value: c.id },
                     { kind: "text", name: "name", label: "Name", defaultValue: c.name, required: true },
-                    ...(c.pii ? [{ kind: "email" as const, name: "email", label: "Email", defaultValue: c.email ?? "" }] : [{ kind: "hidden" as const, name: "email", value: c.email ?? "" }]),
+                    // Without customers.pii the email is not sent to the browser at all.
+                    ...(c.pii ? [{ kind: "email" as const, name: "email", label: "Email", defaultValue: c.email ?? "" }] : []),
                     { kind: "select", name: "type", label: "Type", options: [{ value: "RETAIL", label: "Retail" }, { value: "WHOLESALE", label: "Wholesale" }], defaultValue: c.type },
                   ]}
                 />
@@ -220,7 +233,7 @@ async function Customer360({ params }: { params: Promise<{ id: string }> }) {
                 <ActionForm
                   action={recordConsentAction}
                   collapsedLabel="Record a consent change"
-                  submitLabel="Record"
+                  submitLabel="Record consent"
                   fields={[
                     { kind: "hidden", name: "customerId", value: c.id },
                     { kind: "select", name: "consent", label: "Channel and purpose", options: CONSENT_CHANNELS.flatMap((ch) => CONSENT_PURPOSES.map((p) => ({ value: `${ch}:${p}`, label: `${ch} · ${p === "MARKETING" ? "marketing" : "order updates"}` }))), defaultValue: "SMS:MARKETING" },

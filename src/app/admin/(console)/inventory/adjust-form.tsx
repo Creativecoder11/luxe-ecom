@@ -7,13 +7,15 @@ import { SubmitButton } from "@/components/ui/submit-button";
 import { echoed } from "@/lib/action-result";
 import { adjustStockAction } from "./actions";
 
-export function AdjustStockForm({ variantId, reasons }: { variantId: string; reasons: [string, string][] }) {
+export function AdjustStockForm({ variantId, warehouseId, onHand, reasons }: { variantId: string; warehouseId: string; onHand: number; reasons: [string, string][] }) {
   const [state, formAction] = useActionState(adjustStockAction, null);
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   return (
     <form action={formAction} className="space-y-4" noValidate>
       <FormAlert state={state} />
       <input type="hidden" name="variantId" value={variantId} />
+      <input type="hidden" name="warehouseId" value={warehouseId} />
+      <input type="hidden" name="seenOnHand" value={onHand} />
       <Field id="adj-qty" label="Change in units" hint="Positive to add, negative to remove, e.g. 24 or -3." error={errors.quantity} required>
         {(aria) => <Input {...aria} name="quantity" inputMode="numeric" defaultValue={echoed(state, "quantity") ?? ""} />}
       </Field>

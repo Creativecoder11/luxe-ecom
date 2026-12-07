@@ -22,7 +22,7 @@ async function NewReturn({ searchParams }: { searchParams: Promise<Record<string
   if (!can(actor, "returns.manage")) return <AccessDenied permission="returns.manage" />;
   const orderId = typeof sp.order === "string" ? sp.order : "";
   if (!orderId) notFound();
-  const { order, lines } = await getReturnableLines(actor.businessId, orderId).catch((e: unknown) => {
+  const { order, lines } = await getReturnableLines(actor.businessId, orderId, actor).catch((e: unknown) => {
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
@@ -38,6 +38,7 @@ async function NewReturn({ searchParams }: { searchParams: Promise<Record<string
           lines={lines.map((l) => ({ id: l.id, label: l.variantTitle ? `${l.productTitle} (${l.variantTitle})` : l.productTitle, sku: l.sku, returnable: l.returnable, ordered: l.quantity }))}
         />
       )}
+      {can(actor, "orders.view") ? <Link href={`/admin/orders/${order.id}`} className="mt-4 inline-block text-sm text-muted-foreground hover:underline">← Order {order.number}</Link> : null}
     </>
   );
 }

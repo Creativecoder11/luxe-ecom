@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { maskPhone, normalizeBdMobile } from "@/lib/phone";
 import { recordAudit } from "@/modules/audit/service";
 import { assertCan, can, type StaffActor } from "@/modules/identity/actor";
+import { assertCustomerInScope, linkScope, scopedAssignees } from "@/modules/identity/scope";
 import { ORDER_STATUS_LABEL, SOURCE_LABEL } from "@/modules/orders/labels";
 import { maskEmail, mergeTimeline, normalizeIdentity, type TimelineEvent } from "./rules";
 
@@ -30,9 +31,8 @@ export interface CustomerFilters {
   page?: number;
 }
 
-export async function listCustomers(actor: StaffActor, filters: CustomerFilters) {
-  assertCan(actor, "customers.view");
-  const page = Math.max(1, Math.floor(filters.page ?? 1));
+/** List filters as a query (shared by the list and the CSV export). */
+export function customerWhere(actor: StaffActor, filters: CustomerFilters): Prisma.CustomerWhereInput {
   const q = filters.q?.trim();
   const phone = q ? normalizeBdMobile(q) : null;
   const or: Prisma.CustomerWhereInput[] = [];
@@ -44,11 +44,18 @@ export async function listCustomers(actor: StaffActor, filters: CustomerFilters)
       or.push(phone?.ok ? { phoneE164: phone.e164 } : { phoneE164: { contains: q.replace(/\D/g, "").replace(/^0/, "") || q } });
     } else if (phone?.ok) or.push({ phoneE164: phone.e164 });
   }
-  const where: Prisma.CustomerWhereInput = {
+  return {
     businessId: actor.businessId,
     ...(or.length ? { OR: or } : {}),
     ...(filters.tag ? { tags: { some: { tag: { name: filters.tag } } } } : {}),
   };
+}
+
+export async function listCustomers(actor: StaffActor, filters: CustomerFilters) {
+  assertCan(actor, "customers.view");
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
+  const scope = await linkScope(actor);
+  const where: Prisma.CustomerWhereInput = { AND: [customerWhere(actor, filters), scope.customer] };
   const [rows, total, tags] = await Promise.all([
     db.customer.findMany({
       where,
@@ -57,14 +64,14 @@ export async function listCustomers(actor: StaffActor, filters: CustomerFilters)
       take: CUSTOMERS_PAGE_SIZE,
       include: {
         tags: { include: { tag: true } },
-        _count: { select: { orders: true, tickets: true } },
-        orders: { orderBy: { placedAt: "desc" }, take: 1, select: { placedAt: true, number: true } },
+        _count: { select: { orders: { where: scope.order }, tickets: { where: scope.assigned } } },
+        orders: { where: scope.order, orderBy: { placedAt: "desc" }, take: 1, select: { placedAt: true, number: true } },
       },
     }),
     db.customer.count({ where }),
     db.customerTag.findMany({ where: { businessId: actor.businessId }, orderBy: { name: "asc" } }),
   ]);
-  const spent = await db.order.groupBy({ by: ["customerId"], where: { customerId: { in: rows.map((r) => r.id) }, status: { notIn: [...NOT_SALES] } }, _sum: { totalMinor: true } });
+  const spent = await db.order.groupBy({ by: ["customerId"], where: { AND: [{ customerId: { in: rows.map((r) => r.id) }, status: { notIn: [...NOT_SALES] } }, scope.order] }, _sum: { totalMinor: true } });
   return {
     rows: rows.map((c) => ({ ...c, ...contactView(actor, c), spentMinor: spent.find((s) => s.customerId === c.id)?._sum.totalMinor ?? 0 })),
     total,
@@ -74,9 +81,14 @@ export async function listCustomers(actor: StaffActor, filters: CustomerFilters)
   };
 }
 
-/** Customer 360 (WP5.1): profile, contact, tags, identities, consent, orders and one merged timeline. */
+/**
+ * Customer 360 (WP5.1): profile, contact, tags, identities, consent, orders and one merged timeline. Limited staff see
+ * the orders, calls, tickets, follow-ups and leads in their scope only, and figures made of those.
+ */
 export async function getCustomer360(actor: StaffActor, id: string) {
   assertCan(actor, "customers.view");
+  await assertCustomerInScope(actor, id);
+  const [scope, assignees] = await Promise.all([linkScope(actor), scopedAssignees(actor)]);
   const c = await db.customer.findFirst({
     where: { id, businessId: actor.businessId },
     include: {
@@ -88,17 +100,19 @@ export async function getCustomer360(actor: StaffActor, id: string) {
       consentLogs: { orderBy: { createdAt: "desc" }, take: 50 },
       notes: { orderBy: { createdAt: "desc" }, take: 100 },
       orders: {
+        where: scope.order,
         orderBy: { placedAt: "desc" },
         take: 100,
         select: { id: true, number: true, status: true, source: true, totalMinor: true, currency: true, placedAt: true, history: { orderBy: { createdAt: "asc" }, select: { toStatus: true, createdAt: true, note: true, fromStatus: true } }, returns: { select: { id: true, number: true, status: true, createdAt: true, reason: true } } },
       },
-      calls: { orderBy: { createdAt: "desc" }, take: 100 },
-      tickets: { orderBy: { createdAt: "desc" }, take: 50, select: { id: true, number: true, subject: true, status: true, priority: true, createdAt: true } },
-      tasks: { orderBy: { dueAt: "asc" }, take: 50, include: { assignee: { select: { name: true } } } },
-      leads: { orderBy: { createdAt: "desc" }, take: 20, select: { id: true, number: true, stage: true, interest: true, createdAt: true } },
+      calls: { where: assignees ? { agentId: { in: assignees } } : {}, orderBy: { createdAt: "desc" }, take: 100 },
+      tickets: { where: scope.assigned, orderBy: { createdAt: "desc" }, take: 50, select: { id: true, number: true, subject: true, status: true, priority: true, createdAt: true } },
+      tasks: { where: scope.assigned, orderBy: { dueAt: "asc" }, take: 50, include: { assignee: { select: { name: true } } } },
+      leads: { where: scope.assigned, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, number: true, stage: true, interest: true, createdAt: true } },
     },
   });
   if (!c) throw new NotFoundError("Customer");
+  const credit = await db.returnRequest.aggregate({ where: { businessId: actor.businessId, status: "COMPLETED", resolution: "STORE_CREDIT", order: { AND: [{ customerId: c.id }, scope.order] } }, _sum: { refundMinor: true } });
   const view = contactView(actor, c);
   const sales = c.orders.filter((o) => !(NOT_SALES as readonly string[]).includes(o.status));
   const delivered = c.orders.filter((o) => o.status === "DELIVERED" || o.status === "PARTIALLY_RETURNED").length;
@@ -113,7 +127,7 @@ export async function getCustomer360(actor: StaffActor, id: string) {
     c.calls.map((k) => ({ at: k.createdAt, kind: "call", title: `${k.direction === "INBOUND" ? "Inbound" : "Outbound"} call · ${k.disposition.replace(/_/g, " ").toLowerCase()}`, detail: [k.agentName, k.summary].filter(Boolean).join(" · ") })),
     c.tickets.map((t) => ({ at: t.createdAt, kind: "ticket", title: `Ticket ${t.number}: ${t.subject}`, detail: t.status.replace(/_/g, " ").toLowerCase(), href: `/admin/support/${t.id}` })),
     c.tasks.map((t) => ({ at: t.createdAt, kind: "task", title: `Follow-up: ${t.title}`, detail: `${t.assignee.name} · ${t.status.replace(/_/g, " ").toLowerCase()}` })),
-    c.leads.map((l) => ({ at: l.createdAt, kind: "lead", title: `Lead ${l.number}: ${l.interest}`, detail: l.stage.toLowerCase() })),
+    c.leads.map((l) => ({ at: l.createdAt, kind: "lead", title: `Lead ${l.number}: ${l.interest}`, detail: l.stage.toLowerCase(), href: `/admin/crm/leads?stage=all&q=${l.number}` })),
     c.consentLogs.map((l) => ({ at: l.createdAt, kind: "consent", title: `${l.granted ? "Allowed" : "Withdrew"} ${l.purpose.toLowerCase()} ${l.channel}`, detail: l.source })),
     [{ at: c.createdAt, kind: "customer", title: "Customer record created", detail: c.userId ? "Linked to a registered account" : null }],
   ]);
@@ -126,6 +140,8 @@ export async function getCustomer360(actor: StaffActor, id: string) {
     stats: {
       orders: c.orders.length,
       spentMinor: sales.reduce((n, o) => n + o.totalMinor, 0),
+      /** Issued on completed returns. Not a balance: spending it is not recorded anywhere yet. */
+      storeCreditIssuedMinor: credit._sum.refundMinor ?? 0,
       deliveryRate: finished ? Math.round((delivered / finished) * 100) : null,
       firstOrderAt: c.orders.at(-1)?.placedAt ?? null,
       lastOrderAt: c.orders[0]?.placedAt ?? null,
@@ -136,7 +152,8 @@ export async function getCustomer360(actor: StaffActor, id: string) {
 
 const profileSchema = z.object({
   name: z.string().trim().min(2, "Enter the customer's name").max(120),
-  email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().default(""),
+  /** Left out when the form does not show the email (no customers.pii): the stored one is kept. */
+  email: z.union([z.literal(""), z.email("Enter a valid email")]).optional(),
   type: z.enum(["RETAIL", "WHOLESALE"]),
 });
 
@@ -144,13 +161,15 @@ const profileSchema = z.object({
 export async function updateCustomerProfileByStaff(actor: StaffActor, id: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const input = profileSchema.parse(raw);
+  await assertCustomerInScope(actor, id);
   return db.$transaction(async (tx) => {
     const c = await tx.customer.findFirst({ where: { id, businessId: actor.businessId } });
     if (!c) throw new NotFoundError("Customer");
     // Editing contact data you cannot see would be blind: require customers.pii to change the email.
-    if ((input.email || null) !== c.email && !can(actor, "customers.pii")) throw new ValidationError("You need permission to see contact details to change the email.", { email: "Not allowed" });
-    await tx.customer.update({ where: { id }, data: { name: input.name, email: input.email || null, type: input.type } });
-    await recordAudit(tx, actor, { action: "customer.updated", entityType: "Customer", entityId: id, before: { name: c.name, email: c.email, type: c.type }, after: { name: input.name, email: input.email || null, type: input.type } });
+    const email = input.email === undefined ? c.email : input.email || null;
+    if (email !== c.email && !can(actor, "customers.pii")) throw new ValidationError("You need permission to see contact details to change the email.", { email: "Not allowed" });
+    await tx.customer.update({ where: { id }, data: { name: input.name, email, type: input.type } });
+    await recordAudit(tx, actor, { action: "customer.updated", entityType: "Customer", entityId: id, before: { name: c.name, email: c.email, type: c.type }, after: { name: input.name, email, type: input.type } });
   });
 }
 
@@ -159,6 +178,7 @@ const noteSchema = z.object({ body: z.string().trim().min(1, "Write a note").max
 export async function addCustomerNote(actor: StaffActor, customerId: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const { body } = noteSchema.parse(raw);
+  await assertCustomerInScope(actor, customerId);
   return db.$transaction(async (tx) => {
     await assertCustomer(tx, actor, customerId);
     const note = await tx.customerNote.create({ data: { customerId, authorId: actor.userId, authorName: actor.name, body } });
@@ -179,6 +199,7 @@ const tagsSchema = z.object({ tags: z.array(z.string().trim().min(1).max(40)).ma
 export async function setCustomerTags(actor: StaffActor, customerId: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const names = [...new Set(tagsSchema.parse(raw).tags.map((t) => t.replace(/\s+/g, " ")))];
+  await assertCustomerInScope(actor, customerId);
   return db.$transaction(async (tx) => {
     await assertCustomer(tx, actor, customerId);
     const tags = [];
@@ -204,6 +225,7 @@ export async function addCustomerIdentity(actor: StaffActor, customerId: string,
   const input = identitySchema.parse(raw);
   const n = normalizeIdentity(input.type as IdentityType, input.value);
   if (!n.ok) throw new ValidationError(n.error, { value: n.error });
+  await assertCustomerInScope(actor, customerId);
   return db.$transaction(async (tx) => {
     const customer = await assertCustomer(tx, actor, customerId);
     const owner = await tx.customerIdentity.findUnique({ where: { businessId_type_value: { businessId: actor.businessId, type: input.type, value: n.value } }, select: { customerId: true } });
@@ -220,6 +242,7 @@ export async function addCustomerIdentity(actor: StaffActor, customerId: string,
 export async function removeCustomerIdentity(actor: StaffActor, customerId: string, identityId: string) {
   assertCan(actor, "customers.manage");
   assertCan(actor, "customers.pii");
+  await assertCustomerInScope(actor, customerId);
   return db.$transaction(async (tx) => {
     const identity = await tx.customerIdentity.findFirst({ where: { id: identityId, customerId, businessId: actor.businessId } });
     if (!identity) throw new NotFoundError("Contact");
@@ -256,6 +279,7 @@ const consentSchema = z.object({
 export async function recordConsentByStaff(actor: StaffActor, customerId: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const input = consentSchema.parse(raw);
+  await assertCustomerInScope(actor, customerId);
   return db.$transaction(async (tx) => {
     await assertCustomer(tx, actor, customerId);
     const changed = await writeConsent(tx, { customerId, ...input, source: `Staff: ${input.source}`, actor: { type: "STAFF", id: actor.userId } });
@@ -274,6 +298,6 @@ export async function listAssignableStaff(actor: StaffActor) {
 export async function findCustomerByPhone(client: Tx | typeof db, businessId: string, phoneE164: string) {
   const primary = await client.customer.findUnique({ where: { businessId_phoneE164: { businessId, phoneE164 } }, select: { id: true, name: true } });
   if (primary) return primary;
-  const identity = await client.customerIdentity.findUnique({ where: { businessId_type_value: { businessId, type: "PHONE", value: phoneE164 } }, select: { customer: { select: { id: true, name: true } } } });
-  return identity?.customer ?? null;
+  const identity = await client.customerIdentity.findUnique({ where: { businessId_type_value: { businessId, type: "PHONE", value: phoneE164 } }, select: { customer: { select: { id: true, name: true, businessId: true } } } });
+  return identity?.customer.businessId === businessId ? { id: identity.customer.id, name: identity.customer.name } : null;
 }

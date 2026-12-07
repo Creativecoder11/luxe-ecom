@@ -10,11 +10,19 @@ export interface RateLimitRule {
 
 export const RATE_LIMITS = {
   loginByIp: { name: "login:ip", limit: 30, windowSeconds: 15 * 60 },
-  loginByEmail: { name: "login:email", limit: 8, windowSeconds: 15 * 60 },
+  /** Per address and IP, so nobody can lock someone else out with a few wrong guesses; the second one bounds distributed guessing. */
+  loginByEmail: { name: "login:email-ip", limit: 8, windowSeconds: 15 * 60 },
+  loginByEmailTotal: { name: "login:email", limit: 60, windowSeconds: 15 * 60 },
   registerByIp: { name: "register:ip", limit: 10, windowSeconds: 60 * 60 },
   passwordResetByIp: { name: "reset:ip", limit: 10, windowSeconds: 60 * 60 },
   passwordResetByEmail: { name: "reset:email", limit: 3, windowSeconds: 60 * 60 },
   checkoutByIp: { name: "checkout:ip", limit: 20, windowSeconds: 10 * 60 },
+  checkoutByPhone: { name: "checkout:phone", limit: 10, windowSeconds: 60 * 60 },
+  couponByIp: { name: "coupon:ip", limit: 30, windowSeconds: 10 * 60 },
+  ticketByUser: { name: "ticket:user", limit: 20, windowSeconds: 60 * 60 },
+  passwordChangeByUser: { name: "password-change:user", limit: 8, windowSeconds: 15 * 60 },
+  contactByIp: { name: "contact:ip", limit: 5, windowSeconds: 60 * 60 },
+  trackOrderByIp: { name: "track-order:ip", limit: 15, windowSeconds: 15 * 60 },
 } as const satisfies Record<string, RateLimitRule>;
 
 /**

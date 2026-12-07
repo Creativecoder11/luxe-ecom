@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { Suspense } from "react";
 import { AccessDenied } from "@/components/admin/access-denied";
 import { AdminPageHeader } from "@/components/admin/page-header";
@@ -11,14 +12,25 @@ import { Alert, Badge, Card, CardHeader, CardTitle } from "@/components/ui/displ
 import { NotFoundError } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { recordPiiAccess } from "@/modules/audit/pii";
+import { minorToInput } from "@/modules/catalog/admin-queries";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
 import { getAdminOrder } from "@/modules/orders/admin-orders";
-import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE, PAYMENT_STATUS_LABEL, SOURCE_LABEL } from "@/modules/orders/labels";
+import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL, SOURCE_LABEL } from "@/modules/orders/labels";
 import { staffTransitionsFrom } from "@/modules/orders/transitions";
 import { availablePaymentOperations } from "@/modules/payments/transitions";
 import { RETURN_STATUS_LABEL, RETURN_STATUS_TONE } from "@/modules/returns/return.service";
-import { IssueInvoiceForm, NoteForm, PaymentForm, StatusChangeForm, TrackingForm } from "../order-forms";
+import { SHIPMENT_STATUS_LABEL, SHIPMENT_STATUS_TONE } from "@/modules/shipments/labels";
+import { listApiBookableProviders } from "@/modules/shipments/api-booking.service";
+import { listBookableProviders } from "@/modules/shipments/providers";
+import { SHIPMENT_DRIVEN_ORDER_STATUSES } from "@/modules/shipments/transitions";
+import { ApiBookingForm } from "../../couriers/api-forms";
+import { BookShipmentForm } from "../../couriers/shipment-forms";
+import { IssueInvoiceForm, NoteForm, PaymentForm, ReReserveStockForm, StatusChangeForm, TrackingForm } from "../order-forms";
+import { AdvanceSection } from "./advance-section";
+import { ApiBookingAttempts, OnlinePaymentAttempts } from "./integration-attempts";
+import { AssignmentCard, AttributionCard, RefundCard, RiskCard, WorkCard } from "./side-cards";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -32,8 +44,19 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
     if (e instanceof NotFoundError) notFound();
     throw e;
   });
+  after(() => recordPiiAccess(actor, "Order", order.id));
   const a = order.addressDisplay;
-  const next = staffTransitionsFrom(order.status).filter((s) => can(actor, s === "CANCELLED" ? "orders.cancel" : "orders.update"));
+  const shipment = order.shipments[0] ?? null;
+  const manageCouriers = can(actor, "couriers.manage");
+  // Shipping is a booking (Courier card); with a shipment, delivery statuses are shipment events (couriers.manage).
+  const next = staffTransitionsFrom(order.status)
+    .filter((s) => can(actor, s === "CANCELLED" ? "orders.cancel" : "orders.update"))
+    .filter((s) => s !== "SHIPPED")
+    .filter((s) => !(shipment && SHIPMENT_DRIVEN_ORDER_STATUSES.has(s)) || manageCouriers)
+    // An expired reservation must be re-reserved before confirming (D-050).
+    .filter((s) => !(s === "CONFIRMED" && order.reservationExpiredAt));
+  const bookable = order.status === "PACKED" && !shipment && manageCouriers ? await listBookableProviders(actor) : null;
+  const apiBookable = bookable ? await listApiBookableProviders(actor) : null;
   const payOps = availablePaymentOperations(order.paymentStatus, order.status).filter((op) => can(actor, op === "remit" ? "payments.reconcile" : "payments.record"));
   const payment = order.payments[0];
   return (
@@ -41,10 +64,17 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
       <AdminPageHeader
         title={order.number}
         description={<span className="flex flex-wrap items-center gap-2"><Badge tone={ORDER_STATUS_TONE[order.status] ?? "neutral"}>{ORDER_STATUS_LABEL[order.status]}</Badge>{SOURCE_LABEL[order.source]} · {formatDateTime(order.placedAt)}</span>}
+        actions={<Link href={`/admin/orders/${order.id}/packing-slip`} className={buttonVariants({ variant: "outline", size: "sm" })}>Print packing slip</Link>}
       />
       {sp.created ? <Alert tone="success" className="mb-6">Order {order.number} created. Stock is reserved.</Alert> : null}
+      {order.reservationExpiredAt && order.status === "PENDING_CONFIRMATION" ? (
+        <Alert tone="warning" className="mb-6" title="Stock reservation expired">
+          The order was not confirmed in time, so its reserved stock went back to available on {formatDateTime(order.reservationExpiredAt)}. The order is kept. Re-reserve the stock before confirming it, or cancel it if the customer no longer wants it.
+          {can(actor, "orders.update") ? <ReReserveStockForm orderId={order.id} /> : null}
+        </Alert>
+      ) : null}
       <div className="grid gap-6 xl:grid-cols-[1fr_22rem]">
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Card className="p-5"><OrderSummary order={order} /></Card>
 
           <Card>
@@ -87,10 +117,12 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
         </div>
 
         <div className="space-y-6">
+          <AssignmentCard actor={actor} orderId={order.id} />
+          <RiskCard actor={actor} orderId={order.id} />
           <Card>
             <CardHeader><CardTitle>Customer</CardTitle></CardHeader>
             <div className="space-y-1 px-5 pb-5 text-sm">
-              <p className="font-medium">{order.contactName}</p>
+              <p className="font-medium">{can(actor, "customers.view") ? <Link href={`/admin/crm/customers/${order.customerId}`} className="hover:underline">{order.contactName}</Link> : order.contactName}</p>
               <p className="font-mono">{order.contactPhoneDisplay}</p>
               {order.contactEmailDisplay ? <p>{order.contactEmailDisplay}</p> : null}
               <p className="pt-2 text-muted-foreground">{a.addressLine}{a.area ? `, ${a.area}` : ""}</p>
@@ -102,7 +134,21 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
           <Card>
             <CardHeader><CardTitle>Courier</CardTitle></CardHeader>
             <div className="space-y-2 px-5 pb-5 text-sm">
-              {order.trackingCode ? (
+              {shipment ? (
+                <>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <Badge tone={SHIPMENT_STATUS_TONE[shipment.status]}>{SHIPMENT_STATUS_LABEL[shipment.status]}</Badge>
+                    {shipment._count.exceptions ? <Badge tone="danger">{shipment._count.exceptions} exception(s)</Badge> : null}
+                  </p>
+                  {shipment.status === "NOT_BOOKED" ? <p className="text-danger">This courier booking is not finished. Do not book again: open the shipment and finish it.</p> : null}
+                  <p><span className="text-muted-foreground">Courier:</span> {shipment.provider.name}</p>
+                  <p><span className="text-muted-foreground">Tracking:</span> <span className="font-mono break-all">{shipment.trackingCode ?? "—"}</span></p>
+                  {shipment.consignmentId ? <p><span className="text-muted-foreground">Consignment:</span> <span className="font-mono">{shipment.consignmentId}</span></p> : null}
+                  <p><span className="text-muted-foreground">COD to collect:</span> <span className="tabular-nums">{formatMoney(shipment.codAmountMinor, order.currency)}</span></p>
+                  {shipment.lastEventAt ? <p className="text-muted-foreground">Last update {formatDateTime(shipment.lastEventAt)}</p> : null}
+                  {can(actor, "couriers.view") ? <Link href={`/admin/couriers/${shipment.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>Open shipment</Link> : null}
+                </>
+              ) : order.trackingCode ? (
                 <>
                   <p><span className="text-muted-foreground">Courier:</span> {order.courierName}</p>
                   <p><span className="text-muted-foreground">Tracking:</span> <span className="font-mono">{order.trackingCode}</span></p>
@@ -110,9 +156,18 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
                   {order.deliveredAt ? <p className="text-muted-foreground">Delivered {formatDateTime(order.deliveredAt)}</p> : null}
                   {can(actor, "orders.update") && WITH_COURIER.has(order.status) ? <TrackingForm orderId={order.id} courierName={order.courierName ?? ""} trackingCode={order.trackingCode} /> : null}
                 </>
+              ) : bookable ? (
+                <>
+                  {apiBookable?.length ? <ApiBookingForm orderId={order.id} providers={apiBookable} /> : null}
+                  <p className="text-muted-foreground">{apiBookable?.length ? "Or book with the courier yourself, then enter the tracking code it gives you." : "Book with the courier, then enter the tracking code it gives you. Courier APIs are not connected, so booking is manual."}</p>
+                  <BookShipmentForm orderId={order.id} providers={bookable} defaultCod={order.payments[0] && (order.payments[0].status === "COD_UNPAID" || order.payments[0].status === "COD_COLLECTION_PENDING") ? minorToInput(order.payments[0].amountMinor) : "0"} />
+                </>
+              ) : order.status === "PACKED" ? (
+                <p className="text-muted-foreground">Ready to book. Booking a courier needs the couriers.manage permission.</p>
               ) : (
-                <p className="text-muted-foreground">Not booked yet. Enter the courier and tracking code when you ship. Live courier APIs need provider credentials.</p>
+                <p className="text-muted-foreground">Not booked yet. Book a courier once the order is packed.</p>
               )}
+              <ApiBookingAttempts actor={actor} orderId={order.id} />
             </div>
           </Card>
 
@@ -120,19 +175,29 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
             <CardHeader><CardTitle>Payment</CardTitle></CardHeader>
             <div className="space-y-2 px-5 pb-5 text-sm">
               <p>{PAYMENT_STATUS_LABEL[order.paymentStatus]}</p>
-              {payment ? <p className="text-muted-foreground">{formatMoney(payment.amountMinor, order.currency)} cash on delivery</p> : null}
+              {payment ? <p className="text-muted-foreground">{formatMoney(payment.amountMinor, order.currency)} · {PAYMENT_METHOD_LABEL[payment.method]}</p> : null}
               {payment?.collectedAt ? <p className="text-muted-foreground">Collected {formatDateTime(payment.collectedAt)}</p> : null}
               {payment?.remittedAt ? <p className="text-muted-foreground">Remitted {formatDateTime(payment.remittedAt)}</p> : null}
               {payment?.reference ? <p className="text-muted-foreground">Ref: {payment.reference}</p> : null}
+              {can(actor, "payments.view") ? <p><Link href={`/admin/payments?q=${encodeURIComponent(order.number)}`} className="underline">Open in payments</Link></p> : null}
               <PaymentForm orderId={order.id} operations={payOps} />
+              <AdvanceSection actor={actor} order={order} />
+              <OnlinePaymentAttempts actor={actor} orderId={order.id} currency={order.currency} />
             </div>
           </Card>
+
+          <RefundCard actor={actor} orderId={order.id} currency={order.currency} />
+          <AttributionCard orderId={order.id} />
 
           <Card>
             <CardHeader><CardTitle>Invoice</CardTitle></CardHeader>
             <div className="space-y-2 px-5 pb-5 text-sm">
               {order.invoice ? (
-                <Link href={`/admin/invoices/${order.invoice.id}`} className="font-medium hover:underline">{order.invoice.number} · {formatDateTime(order.invoice.issuedAt)}</Link>
+                can(actor, "invoices.view") ? (
+                  <Link href={`/admin/invoices/${order.invoice.id}`} className="font-medium hover:underline">{order.invoice.number} · {formatDateTime(order.invoice.issuedAt)}</Link>
+                ) : (
+                  <p className="font-medium">{order.invoice.number} · {formatDateTime(order.invoice.issuedAt)}</p>
+                )
               ) : order.status === "CANCELLED" ? (
                 <p className="text-muted-foreground">Cancelled orders are not invoiced.</p>
               ) : can(actor, "invoices.issue") ? (
@@ -165,7 +230,9 @@ async function OrderDetail({ params, searchParams }: { params: Promise<{ id: str
               ))}
             </ol>
           </Card>
-          <Link href="/admin/orders" className="text-sm text-muted-foreground hover:underline">← All orders</Link>
+          <WorkCard actor={actor} orderId={order.id} />
+          {can(actor, "audit.view") ? <Link href={`/admin/audit-logs?entityType=Order&entityId=${order.id}`} className="block text-sm text-muted-foreground hover:underline">Audit history</Link> : null}
+          <Link href="/admin/orders" className="block text-sm text-muted-foreground hover:underline">← All orders</Link>
         </div>
       </div>
     </>

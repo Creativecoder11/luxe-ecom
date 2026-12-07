@@ -41,8 +41,9 @@ test("guest buys with a coupon and Cash on Delivery; staff see the order", async
 
   const admin = await (await browser.newContext({ storageState: OWNER_STATE })).newPage();
   await admin.goto(`/admin/orders?q=${number}`);
-  await expect(admin.getByRole("link", { name: number })).toBeVisible();
-  await admin.getByRole("link", { name: number }).click();
+  // exact: each row also has an "Open order <number>" icon link.
+  await expect(admin.getByRole("link", { name: number, exact: true })).toBeVisible();
+  await admin.getByRole("link", { name: number, exact: true }).click();
   await expect(admin).toHaveURL(/\/admin\/orders\/[^/?]+$/);
   // The list page stays mounted (hidden) after navigating, and its filters contain the same labels.
   await expect(admin.getByText("Awaiting confirmation").filter({ visible: true }).first()).toBeVisible();

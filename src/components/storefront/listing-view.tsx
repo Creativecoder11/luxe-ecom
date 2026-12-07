@@ -6,6 +6,7 @@ import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils/cn";
 import { listingQuery } from "@/modules/catalog/listing-params";
 import type { Listing, ListingFilters } from "@/modules/catalog/storefront";
+import { tagLabel } from "@/modules/catalog/tags";
 import { AutoSubmitForm } from "./auto-submit";
 import { ProductGrid } from "./product-grid";
 
@@ -37,6 +38,18 @@ function Filters({ listing, filters, basePath }: { listing: Listing; filters: Fi
               <Checkbox name="brand" value={b.slug} defaultChecked={filters.brandSlugs?.includes(b.slug)} />
               <span className="flex-1">{b.name}</span>
               <span className="text-xs text-subtle-foreground">{b.count}</span>
+            </label>
+          ))}
+        </FilterGroup>
+      ) : null}
+
+      {listing.tags.length ? (
+        <FilterGroup title="Tags" open={Boolean(filters.tags?.length)}>
+          {listing.tags.map((t) => (
+            <label key={t.tag} className="flex items-center gap-2.5 text-sm">
+              <Checkbox name="tag" value={t.tag} defaultChecked={filters.tags?.includes(t.tag)} />
+              <span className="flex-1">{tagLabel(t.tag)}</span>
+              <span className="text-xs text-subtle-foreground">{t.count}</span>
             </label>
           ))}
         </FilterGroup>
@@ -80,7 +93,7 @@ function Filters({ listing, filters, basePath }: { listing: Listing; filters: Fi
 }
 
 export function ListingView({ listing, filters, basePath }: { listing: Listing; filters: Filters; basePath: string }) {
-  const hasFilters = Boolean(filters.brandSlugs?.length || Object.keys(filters.attributes ?? {}).length || filters.minPriceMinor !== undefined || filters.maxPriceMinor !== undefined);
+  const hasFilters = Boolean(filters.brandSlugs?.length || filters.tags?.length ||Object.keys(filters.attributes ?? {}).length || filters.minPriceMinor !== undefined || filters.maxPriceMinor !== undefined);
   return (
     <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[15rem_1fr] lg:px-8">
       <aside>
@@ -111,6 +124,7 @@ export function ListingView({ listing, filters, basePath }: { listing: Listing; 
           <AutoSubmitForm action={basePath} method="get" className="flex items-center gap-2">
             {filters.q ? <input type="hidden" name="q" value={filters.q} /> : null}
             {filters.brandSlugs?.map((b) => <input key={b} type="hidden" name="brand" value={b} />)}
+            {filters.tags?.map((t) => <input key={t} type="hidden" name="tag" value={t} />)}
             {Object.entries(filters.attributes ?? {}).flatMap(([code, values]) => values.map((v) => <input key={`${code}-${v}`} type="hidden" name={`attr_${code}`} value={v} />))}
             {filters.minPriceMinor !== undefined ? <input type="hidden" name="min" value={filters.minPriceMinor / 100} /> : null}
             {filters.maxPriceMinor !== undefined ? <input type="hidden" name="max" value={filters.maxPriceMinor / 100} /> : null}

@@ -1,11 +1,17 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { OrderStatus, Prisma } from "@/generated/prisma/client";
 import { db, HEAVY_TRANSACTION } from "@/lib/db/client";
 import { ConflictError, DomainError, NotFoundError, ValidationError } from "@/lib/errors";
 import { recordAudit } from "@/modules/audit/service";
 import { assertCan, type StaffActor } from "@/modules/identity/actor";
+import { assertOrderInScope, orderScopeWhere } from "@/modules/identity/scope";
 import { applyMovement } from "@/modules/inventory/ledger";
+// Function-level cycle with the shipment service (it calls applyOrderTransition); no top-level use.
+import { bookShipmentTx, liveShipmentId, recordShipmentEventTx } from "@/modules/shipments/shipment.service";
+import { SHIPMENT_DRIVEN_ORDER_STATUSES, shipmentStatusForOrder } from "@/modules/shipments/transitions";
+import { reverseCreditForOrderTx } from "@/modules/wholesale/credit.service";
 import { ORDER_STATUS_LABEL } from "./labels";
 import { customerCanCancel, isStaffTransition, paymentEffect, requiresTracking, stockEffect, timestampFor } from "./transitions";
 
@@ -45,10 +51,17 @@ export interface TransitionInput {
  */
 export async function applyOrderTransition(tx: Tx, who: WorkflowActor, orderId: string, input: TransitionInput) {
   const businessId = businessOf(who);
+  // Serializes with online payment verification and advances, which lock the same row: a cancellation never
+  // works from a payment state that is being changed.
+  await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId} AND "businessId" = ${businessId} FOR UPDATE`;
   const order = await tx.order.findFirst({ where: { id: orderId, businessId }, include: { reservations: true, payments: { orderBy: { createdAt: "desc" }, take: 1 } } });
   if (!order) throw new NotFoundError("Order");
   const from = order.status;
   const to = input.to;
+  // Gate 6 (D-050): an order whose reservation expired has no stock held; staff re-reserve first.
+  if (to === "CONFIRMED" && order.reservationExpiredAt) {
+    throw new DomainError("This order's stock reservation expired. Re-reserve the stock on the order page before confirming.", "RESERVATION_EXPIRED");
+  }
 
   const data: Prisma.OrderUpdateManyMutationInput = { status: to };
   const stamp = timestampFor(to);
@@ -112,6 +125,10 @@ export async function applyOrderTransition(tx: Tx, who: WorkflowActor, orderId: 
 
   const payment = order.payments[0];
   if (nextPayment && payment) await tx.payment.update({ where: { id: payment.id }, data: { status: nextPayment } });
+  // Wholesale on account: a cancelled or returned-to-origin order is credited back to the account.
+  if (order.paymentMethod === "CREDIT" && (to === "CANCELLED" || (to === "RETURNED" && from === "DELIVERY_FAILED"))) {
+    await reverseCreditForOrderTx(tx, order.id, null, `${order.number} ${to === "CANCELLED" ? "cancelled" : "returned to origin"}`, who);
+  }
 
   const note = [input.note?.trim(), to === "CANCELLED" ? input.cancelReason?.trim() : null, requiresTracking(to) ? `${data.courierName} · ${data.trackingCode}` : null]
     .filter(Boolean)
@@ -137,17 +154,40 @@ export const statusChangeSchema = z.object({
   cancelReason: z.string().trim().max(300).optional().default(""),
 });
 
-/** Staff status change (order page). Return states are refused here; they come from the returns service. */
+/**
+ * Staff status change (order page). Return states are refused here; they come from the returns service.
+ * Gate 6: shipping books a shipment (couriers.manage, D-051), and once a live shipment exists the
+ * delivery statuses are recorded as validated shipment events that move the order (D-052).
+ */
 export async function changeOrderStatus(actor: StaffActor, orderId: string, raw: unknown) {
   const input = statusChangeSchema.parse(raw);
   const to = input.to as OrderStatus;
   if (!(to in ORDER_STATUS_LABEL)) throw new ValidationError("Choose a valid status.", { to: "Choose a valid status" });
   assertCan(actor, to === "CANCELLED" ? "orders.cancel" : "orders.update");
+  if (to === "SHIPPED") assertCan(actor, "couriers.manage");
+  await assertOrderInScope(actor, orderId);
   return db.$transaction(async (tx) => {
-    const current = await tx.order.findFirst({ where: { id: orderId, businessId: actor.businessId }, select: { status: true } });
+    const current = await tx.order.findFirst({ where: { id: orderId, businessId: actor.businessId }, select: { status: true, number: true } });
     if (!current) throw new NotFoundError("Order");
     if (!isStaffTransition(current.status, to)) {
       throw new DomainError(`An order that is "${ORDER_STATUS_LABEL[current.status]}" cannot be moved to "${ORDER_STATUS_LABEL[to]}".`, "INVALID_TRANSITION");
+    }
+    if (to === "SHIPPED") {
+      const booked = await bookShipmentTx(tx, actor, orderId, { courierName: input.courierName, trackingCode: input.trackingCode, note: input.note });
+      return booked.order;
+    }
+    const shipmentStatus = SHIPMENT_DRIVEN_ORDER_STATUSES.has(to) ? shipmentStatusForOrder(to) : null;
+    const shipmentId = shipmentStatus ? await liveShipmentId(tx, orderId) : null;
+    if (shipmentStatus && shipmentId) {
+      assertCan(actor, "couriers.manage");
+      await recordShipmentEventTx(tx, { kind: "staff", actor }, shipmentId, {
+        to: shipmentStatus,
+        occurredAt: new Date(),
+        note: input.note || "Recorded from the order page",
+        source: "MANUAL",
+        dedupKey: `order-page:${orderId}:${randomUUID()}`,
+      });
+      return { from: current.status, to, number: current.number };
     }
     return applyOrderTransition(tx, { kind: "staff", actor }, orderId, { ...input, to });
   }, HEAVY_TRANSACTION);
@@ -165,7 +205,7 @@ export async function bulkChangeOrderStatus(actor: StaffActor, orderIds: string[
   const input = statusChangeSchema.parse(raw);
   // Fail fast: a missing permission is not a per-order failure.
   assertCan(actor, input.to === "CANCELLED" ? "orders.cancel" : "orders.update");
-  const orders = await db.order.findMany({ where: { id: { in: ids }, businessId: actor.businessId }, select: { id: true, number: true } });
+  const orders = await db.order.findMany({ where: { AND: [{ id: { in: ids }, businessId: actor.businessId }, await orderScopeWhere(actor)] }, select: { id: true, number: true } });
   const result: BulkResult = { changed: [], failed: [] };
   for (const o of orders) {
     try {
@@ -185,6 +225,7 @@ const noteSchema = z.object({ body: z.string().trim().min(1, "Write a note").max
 export async function addOrderNote(actor: StaffActor, orderId: string, raw: unknown) {
   assertCan(actor, "orders.update");
   const { body } = noteSchema.parse(raw);
+  await assertOrderInScope(actor, orderId);
   const order = await db.order.findFirst({ where: { id: orderId, businessId: actor.businessId }, select: { id: true } });
   if (!order) throw new NotFoundError("Order");
   return db.$transaction(async (tx) => {
@@ -199,13 +240,20 @@ const trackingSchema = z.object({
   trackingCode: z.string().trim().min(2, "Enter the tracking code").max(80),
 });
 
-/** Corrects the courier or tracking code of an order that is already with the courier. */
+/**
+ * Corrects the courier or tracking code of an order that is already with the courier. Orders with a
+ * shipment are corrected on the shipment instead (one source of truth, kept on its timeline).
+ */
 export async function updateTracking(actor: StaffActor, orderId: string, raw: unknown) {
   assertCan(actor, "orders.update");
   const input = trackingSchema.parse(raw);
+  await assertOrderInScope(actor, orderId);
   return db.$transaction(async (tx) => {
     const order = await tx.order.findFirst({ where: { id: orderId, businessId: actor.businessId }, select: { id: true, courierName: true, trackingCode: true } });
     if (!order) throw new NotFoundError("Order");
+    if (await liveShipmentId(tx, order.id)) {
+      throw new DomainError("This order has a shipment. Correct the tracking code on the shipment page.", "HAS_SHIPMENT");
+    }
     await tx.order.update({ where: { id: order.id }, data: input });
     await recordAudit(tx, actor, { action: "order.tracking_updated", entityType: "Order", entityId: order.id, before: { courierName: order.courierName, trackingCode: order.trackingCode }, after: input });
   });
@@ -215,8 +263,8 @@ export async function updateTracking(actor: StaffActor, orderId: string, raw: un
 export async function cancelOwnOrder(businessId: string, userId: string, orderNumber: string, rawReason: unknown) {
   const reason = z.string().trim().max(300).optional().default("").parse(rawReason) || "Cancelled by the customer";
   return db.$transaction(async (tx) => {
-    // IDOR-safe: only orders the user placed or that belong to their own customer record.
-    const order = await tx.order.findFirst({ where: { businessId, number: orderNumber, OR: [{ placedByUserId: userId }, { customer: { userId } }] }, select: { id: true, status: true } });
+    // IDOR-safe: only orders the user placed (D-033).
+    const order = await tx.order.findFirst({ where: { businessId, number: orderNumber, placedByUserId: userId }, select: { id: true, status: true } });
     if (!order) throw new NotFoundError("Order");
     if (!customerCanCancel(order.status)) throw new DomainError("This order is already being prepared and can no longer be cancelled online. Please contact us.", "NOT_CANCELLABLE");
     return applyOrderTransition(tx, { kind: "customer", userId, businessId }, order.id, { to: "CANCELLED", cancelReason: reason });

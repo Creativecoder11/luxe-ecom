@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { formToObject, keepValues, runAction, type ActionResult } from "@/lib/actions";
 import { createRole, deleteRole, updateRole } from "@/modules/identity/roles.service";
 import { requireStaff } from "@/modules/identity/session";
-import { changeStaffRole, createStaff, resetStaffPassword, setStaffStatus } from "@/modules/identity/staff.service";
+import { changeStaffRole, createStaff, resetStaffPassword, setStaffStatus, updateStaffProfile } from "@/modules/identity/staff.service";
 
 export async function createStaffAction(
   _prev: ActionResult<{ email: string; temporaryPassword: string }> | null,
@@ -28,6 +28,13 @@ export async function changeStaffRoleAction(_prev: ActionResult | null, form: Fo
   });
   if (result.ok) refresh();
   return result;
+}
+
+export async function updateStaffProfileAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(() => updateStaffProfile(actor, String(form.get("staffId")), formToObject(form)), { message: "Details saved." });
+  if (result.ok) refresh();
+  return keepValues(result, form, ["name", "phone", "jobTitle"]);
 }
 
 export async function setStaffStatusAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {

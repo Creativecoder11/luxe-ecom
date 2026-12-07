@@ -8,6 +8,7 @@ import { updateCustomerProfile } from "@/modules/identity/customer.service";
 import { removeFromWishlist } from "@/modules/cart/wishlist.service";
 import { requireCustomer } from "@/modules/identity/session";
 import { getBusinessId } from "@/modules/business/context";
+import { clearCartToken } from "@/modules/cart/cart-cookie";
 import { cancelOwnOrder } from "@/modules/orders/order-workflow";
 import { requestReturnAsCustomer } from "@/modules/returns/return.service";
 import { saveMarketingPreferences } from "@/modules/crm/consent-self";
@@ -15,6 +16,7 @@ import { createTicketByCustomer, replyAsCustomer } from "@/modules/support/ticke
 
 export async function signOutCustomerAction() {
   await signOut();
+  await clearCartToken();
   redirect("/");
 }
 

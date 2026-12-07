@@ -82,6 +82,37 @@ export async function updateCommerceSettings(actor: StaffActor, raw: unknown) {
   });
 }
 
+// ---------- Gate 6: shipment exceptions and reservation expiry ----------
+
+export interface OperationsSettings {
+  stuckShipmentDays: number;
+  reservationExpiryEnabled: boolean;
+  reservationExpiryHours: number;
+}
+
+export async function getOperationsSettings(actor: StaffActor): Promise<OperationsSettings> {
+  assertCan(actor, "settings.view");
+  const s = await db.businessSettings.findUniqueOrThrow({ where: { businessId: actor.businessId }, select: { stuckShipmentDays: true, reservationExpiryEnabled: true, reservationExpiryHours: true } });
+  return s;
+}
+
+export const operationsSettingsSchema = z.object({
+  stuckShipmentDays: z.coerce.number({ message: "Enter a number of days" }).int("Whole days only").min(1, "At least 1 day").max(30, "At most 30 days"),
+  reservationExpiryEnabled: z.boolean(),
+  reservationExpiryHours: z.coerce.number({ message: "Enter a number of hours" }).int("Whole hours only").min(1, "At least 1 hour").max(720, "At most 720 hours (30 days)"),
+});
+
+/** Stuck-shipment threshold (default 3 days) and reservation expiry (off by default, 72 h; D-050). */
+export async function updateOperationsSettings(actor: StaffActor, raw: unknown) {
+  assertCan(actor, "settings.manage");
+  const input = operationsSettingsSchema.parse(raw);
+  await db.$transaction(async (tx) => {
+    const before = await tx.businessSettings.findUniqueOrThrow({ where: { businessId: actor.businessId }, select: { stuckShipmentDays: true, reservationExpiryEnabled: true, reservationExpiryHours: true } });
+    await tx.businessSettings.update({ where: { businessId: actor.businessId }, data: input });
+    await recordAudit(tx, actor, { action: "settings.operations_updated", entityType: "BusinessSettings", entityId: actor.businessId, before, after: input });
+  });
+}
+
 // ---------- Tax classes ----------
 
 export const taxClassSchema = z.object({

@@ -5,6 +5,7 @@ import { formatDocumentNumber, nextSequenceValue } from "@/lib/db/sequence";
 import { DomainError, NotFoundError } from "@/lib/errors";
 import { recordAudit } from "@/modules/audit/service";
 import { assertCan, type StaffActor } from "@/modules/identity/actor";
+import { assertOrderInScope, relatedOrderScope } from "@/modules/identity/scope";
 import { buildInvoiceSnapshot, invoiceTotalsProblems, readInvoiceSnapshot } from "./snapshot";
 
 type Tx = Prisma.TransactionClient;
@@ -21,6 +22,7 @@ const NOT_INVOICEABLE = new Set(["DRAFT", "CANCELLED"]);
  */
 export async function issueInvoice(actor: StaffActor, orderId: string) {
   assertCan(actor, "invoices.issue");
+  await assertOrderInScope(actor, orderId);
   return db.$transaction(async (tx) => {
     const order = await tx.order.findFirst({ where: { id: orderId, businessId: actor.businessId }, include: { items: { orderBy: { id: "asc" } }, invoice: true } });
     if (!order) throw new NotFoundError("Order");
@@ -64,8 +66,8 @@ export async function issueCreditNoteTx(tx: Tx, actor: StaffActor, input: { invo
 export async function getInvoice(actor: StaffActor, id: string) {
   assertCan(actor, "invoices.view");
   const invoice = await db.invoice.findFirst({
-    where: { id, businessId: actor.businessId },
-    include: { order: { select: { id: true, number: true, status: true, paymentStatus: true } }, creditNotes: { orderBy: { issuedAt: "asc" } } },
+    where: { AND: [await relatedOrderScope(actor)], id, businessId: actor.businessId },
+    include: { order: { select: { id: true, number: true, status: true, paymentStatus: true, customerId: true } }, creditNotes: { orderBy: { issuedAt: "asc" } } },
   });
   if (!invoice) throw new NotFoundError("Invoice");
   const snapshot = readInvoiceSnapshot(invoice.snapshot);
@@ -78,6 +80,7 @@ export async function listInvoices(actor: StaffActor, filters: { q?: string; pag
   const page = Math.max(1, Math.floor(filters.page ?? 1));
   const q = filters.q?.trim();
   const where: Prisma.InvoiceWhereInput = {
+    AND: [await relatedOrderScope(actor)],
     businessId: actor.businessId,
     ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { order: { number: { contains: q, mode: "insensitive" } } }] } : {}),
   };

@@ -13,9 +13,11 @@ import { requireStaff } from "@/modules/identity/session";
 // Placeholder pages for Release 1 modules that are not built yet. Each real module replaces
 // its entry here with a dedicated route as it is implemented.
 export function generateStaticParams() {
-  return adminModules
+  const planned = adminModules
     .filter((m) => m.path !== "" && isNavigable(m) && m.status === "planned")
     .map((m) => ({ slug: m.path.split("/") }));
+  // Cache Components fails the build on an empty list; this one renders the not-found page.
+  return planned.length ? planned : [{ slug: ["__none__"] }];
 }
 
 // notFound() runs before anything streams, so unknown or Release 2/3 paths get a real HTTP 404.

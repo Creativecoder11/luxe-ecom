@@ -75,8 +75,9 @@ export function ReturnDecisionForm({ returnId, canApprove, canReceive }: { retur
 export function InspectionForm({ returnId, items, suggestedRefundMinor, currency, canRefund }: { returnId: string; items: { orderItemId: string; label: string; quantity: number }[]; suggestedRefundMinor: number; currency: string; canRefund: boolean }) {
   const [state, formAction] = useActionState(completeReturnAction, null);
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
-  const [resolution, setResolution] = useState(echoed(state, "resolution") ?? (canRefund ? "REFUND" : "STORE_CREDIT"));
-  const paysMoney = resolution === "REFUND" || resolution === "STORE_CREDIT";
+  // Release 1 refunds to the original payment method only; store credit is not offered (D-079).
+  const [resolution, setResolution] = useState(echoed(state, "resolution") ?? (canRefund ? "REFUND" : "EXCHANGE"));
+  const paysMoney = resolution === "REFUND";
   return (
     <form action={formAction} className="space-y-4">
       <input type="hidden" name="returnId" value={returnId} />
@@ -99,8 +100,7 @@ export function InspectionForm({ returnId, items, suggestedRefundMinor, currency
         <Field id="ret-resolution" label="Outcome" error={errors.resolution} required>
           {(aria) => (
             <Select {...aria} name="resolution" value={resolution} onChange={(e) => setResolution(e.target.value)}>
-              {canRefund ? <option value="REFUND">Refund</option> : null}
-              <option value="STORE_CREDIT">Store credit</option>
+              {canRefund ? <option value="REFUND">Refund to the original payment method</option> : null}
               <option value="EXCHANGE">Exchange (new order)</option>
               <option value="NO_REFUND">No refund</option>
             </Select>

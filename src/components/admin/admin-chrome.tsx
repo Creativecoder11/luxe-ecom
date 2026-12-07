@@ -60,7 +60,16 @@ function ModuleIcon({ module, className }: { module: AdminModule; className?: st
   return Icon ? <Icon className={cn("size-[1.125rem] shrink-0", className)} aria-hidden="true" /> : null;
 }
 
-function NavLink({ module, pathname, nested = false }: { module: AdminModule; pathname: string; nested?: boolean }) {
+/** A module the signed-in staff member can open; `href` and `label` may differ from the registry (own pages). */
+export interface AdminNavItem {
+  key: string;
+  href: string;
+  label: string;
+}
+
+type NavMap = ReadonlyMap<string, AdminNavItem>;
+
+function NavLink({ module, item, pathname, nested = false }: { module: AdminModule; item: AdminNavItem; pathname: string; nested?: boolean }) {
   if (!isNavigable(module)) {
     return (
       <li>
@@ -85,9 +94,9 @@ function NavLink({ module, pathname, nested = false }: { module: AdminModule; pa
   return (
     <li>
       <Link
-        href={adminHref(module)}
+        href={item.href}
         aria-current={active ? "page" : undefined}
-        title={module.label}
+        title={item.label}
         className={cn(
           "flex items-center gap-3 rounded-full py-2.5 pr-3 text-sm transition-colors",
           nested ? "pl-11" : "pl-4",
@@ -95,7 +104,7 @@ function NavLink({ module, pathname, nested = false }: { module: AdminModule; pa
         )}
       >
         {nested ? null : <ModuleIcon module={module} />}
-        <span className="sidebar-label flex-1 truncate">{module.label}</span>
+        <span className="sidebar-label flex-1 truncate">{item.label}</span>
         {module.status === "planned" ? (
           <span className={cn("sidebar-label size-1.5 rounded-full", active ? "bg-white/70" : "bg-border-strong")} title="Not built yet" aria-hidden="true" />
         ) : null}
@@ -104,7 +113,7 @@ function NavLink({ module, pathname, nested = false }: { module: AdminModule; pa
   );
 }
 
-function NavGroup({ group, modules, pathname, onExpandSidebar }: { group: AdminGroup; modules: AdminModule[]; pathname: string; onExpandSidebar?: () => void }) {
+function NavGroup({ group, modules, items, pathname, onExpandSidebar }: { group: AdminGroup; modules: AdminModule[]; items: NavMap; pathname: string; onExpandSidebar?: () => void }) {
   const containsActive = modules.some((m) => isActive(pathname, m));
   const [open, setOpen] = useState(containsActive);
   const [lastActive, setLastActive] = useState(containsActive);
@@ -136,23 +145,23 @@ function NavGroup({ group, modules, pathname, onExpandSidebar }: { group: AdminG
       </button>
       <ul id={id} hidden={!open} className="sidebar-label mt-0.5 space-y-0.5">
         {modules.map((m) => (
-          <NavLink key={m.key} module={m} pathname={pathname} nested />
+          <NavLink key={m.key} module={m} item={items.get(m.key)!} pathname={pathname} nested />
         ))}
       </ul>
     </li>
   );
 }
 
-function SidebarNav({ pathname, visible, onExpandSidebar }: { pathname: string; visible: ReadonlySet<string>; onExpandSidebar?: () => void }) {
+function SidebarNav({ pathname, items, onExpandSidebar }: { pathname: string; items: NavMap; onExpandSidebar?: () => void }) {
   return (
     <nav aria-label="Admin" className="flex-1 overflow-y-auto px-4 py-3">
       <ul className="space-y-1">
         {ADMIN_GROUP_ORDER.map((group) => {
-          const modules = adminModules.filter((m) => m.group === group && visible.has(m.key));
+          const modules = adminModules.filter((m) => m.group === group && items.has(m.key));
           if (modules.length === 0) return null;
           // Single-module groups (Overview, Insights…) are plain links, as in the design.
-          if (modules.length === 1) return <NavLink key={group} module={modules[0]!} pathname={pathname} />;
-          return <NavGroup key={group} group={group} modules={modules} pathname={pathname} onExpandSidebar={onExpandSidebar} />;
+          if (modules.length === 1) return <NavLink key={group} module={modules[0]!} item={items.get(modules[0]!.key)!} pathname={pathname} />;
+          return <NavGroup key={group} group={group} modules={modules} items={items} pathname={pathname} onExpandSidebar={onExpandSidebar} />;
         })}
       </ul>
     </nav>
@@ -253,8 +262,12 @@ const TABS = [
   { key: "content", label: "Homepage Settings" },
 ] as const;
 
-function TopTabs({ pathname, visible }: { pathname: string; visible: ReadonlySet<string> }) {
-  const tabs = TABS.map((t) => ({ ...t, module: adminModules.find((m) => m.key === t.key)! })).filter((t) => t.module && visible.has(t.key));
+function TopTabs({ pathname, items }: { pathname: string; items: NavMap }) {
+  const tabs = TABS.flatMap((t) => {
+    const item = items.get(t.key);
+    const found = adminModules.find((m) => m.key === t.key);
+    return item && found ? [{ key: t.key, label: t.key === "dashboard" ? item.label : t.label, href: item.href, module: found }] : [];
+  });
   return (
     <nav aria-label="Shortcuts" className="hidden items-center gap-1 lg:flex">
       {tabs.map((t) => {
@@ -262,7 +275,7 @@ function TopTabs({ pathname, visible }: { pathname: string; visible: ReadonlySet
         return (
           <Link
             key={t.key}
-            href={adminHref(t.module)}
+            href={t.href}
             aria-current={active ? "page" : undefined}
             className={cn(
               "rounded-full px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap transition-colors",
@@ -279,19 +292,19 @@ function TopTabs({ pathname, visible }: { pathname: string; visible: ReadonlySet
 
 export function AdminChrome({
   children,
-  visibleModules,
+  navigation,
   user,
   quickActions,
   notice,
 }: {
   children: ReactNode;
-  visibleModules: readonly string[];
+  navigation: readonly AdminNavItem[];
   user: AdminUser;
   quickActions: QuickAction[];
   /** System-level notice shown under the top bar (e.g. email not configured). */
   notice?: ReactNode;
 }) {
-  const visible = new Set(visibleModules);
+  const items: NavMap = new Map(navigation.map((i) => [i.key, i]));
   const pathname = usePathname();
   const sidebar = useSidebarState();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -321,7 +334,7 @@ export function AdminChrome({
     <div className="flex min-h-screen">
       <aside className="admin-sidebar sticky top-0 hidden h-screen shrink-0 flex-col border-r border-border bg-surface transition-[width] duration-200 lg:flex">
         <Brand />
-        <SidebarNav pathname={pathname} visible={visible} onExpandSidebar={collapsed ? () => setSidebarState("expanded") : undefined} />
+        <SidebarNav pathname={pathname} items={items} onExpandSidebar={collapsed ? () => setSidebarState("expanded") : undefined} />
         <div className="space-y-2 p-4">
           <SignOutButton />
         </div>
@@ -344,7 +357,7 @@ export function AdminChrome({
                 <X className="size-5" />
               </button>
             </div>
-            <SidebarNav pathname={pathname} visible={visible} />
+            <SidebarNav pathname={pathname} items={items} />
             <div className="p-4">
               <SignOutButton />
             </div>
@@ -376,7 +389,7 @@ export function AdminChrome({
           <Link href="/" target="_blank" title="View store" aria-label="View store (opens in a new tab)" className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-muted hover:text-foreground">
             <Globe className="size-[1.125rem]" aria-hidden="true" />
           </Link>
-          <TopTabs pathname={pathname} visible={visible} />
+          <TopTabs pathname={pathname} items={items} />
           <AddNewMenu actions={quickActions} />
           <div className="ml-auto">
             <UserMenu user={user} />

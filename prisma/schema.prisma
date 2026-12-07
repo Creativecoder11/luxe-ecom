@@ -26,63 +26,130 @@ model Business {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  settings       BusinessSettings?
-  auditLogs      AuditLog[]
-  outboxEvents   OutboxEvent[]
-  roles          Role[]
-  staffMembers   StaffMember[]
-  attributes     AttributeDefinition[]
-  categories     Category[]
-  brands         Brand[]
-  products       Product[]
-  variants       ProductVariant[]
-  priceLists     PriceList[]
-  taxClasses     TaxClass[]
-  shippingZones  ShippingZone[]
-  warehouses     Warehouse[]
-  stockMovements StockMovement[]
-  suppliers      Supplier[]
-  purchaseOrders PurchaseOrder[]
-  goodsReceipts  GoodsReceipt[]
-  sequences      DocumentSequence[]
-  customers      Customer[]
-  carts          Cart[]
-  coupons        Coupon[]
-  orders         Order[]
-  content        StorefrontContent?
-  contentMedia   ContentMedia[]
-  subscribers    NewsletterSubscriber[]
-  returns        ReturnRequest[]
-  invoices       Invoice[]
-  creditNotes    CreditNote[]
-  customerTags   CustomerTag[]
-  identities     CustomerIdentity[]
-  leads          Lead[]
-  tasks          FollowUpTask[]
-  tickets        SupportTicket[]
-  callLogs       CallLog[]
+  settings              BusinessSettings?
+  auditLogs             AuditLog[]
+  outboxEvents          OutboxEvent[]
+  roles                 Role[]
+  staffMembers          StaffMember[]
+  attributes            AttributeDefinition[]
+  categories            Category[]
+  brands                Brand[]
+  products              Product[]
+  variants              ProductVariant[]
+  priceLists            PriceList[]
+  taxClasses            TaxClass[]
+  shippingZones         ShippingZone[]
+  warehouses            Warehouse[]
+  stockMovements        StockMovement[]
+  suppliers             Supplier[]
+  purchaseOrders        PurchaseOrder[]
+  goodsReceipts         GoodsReceipt[]
+  sequences             DocumentSequence[]
+  customers             Customer[]
+  carts                 Cart[]
+  coupons               Coupon[]
+  orders                Order[]
+  content               StorefrontContent?
+  contentMedia          ContentMedia[]
+  subscribers           NewsletterSubscriber[]
+  returns               ReturnRequest[]
+  invoices              Invoice[]
+  creditNotes           CreditNote[]
+  customerTags          CustomerTag[]
+  identities            CustomerIdentity[]
+  leads                 Lead[]
+  tasks                 FollowUpTask[]
+  tickets               SupportTicket[]
+  callLogs              CallLog[]
+  courierProviders      CourierProvider[]
+  shipments             Shipment[]
+  codRemittances        CodRemittance[]
+  messagingProviders    MessagingProvider[]
+  notificationTemplates NotificationTemplate[]
+  messageDispatches     MessageDispatch[]
+
+  // Gates 7–10
+  featureFlags                    FeatureFlag[]
+  storefrontTheme                 StorefrontTheme?
+  integrationCredentialReferences IntegrationCredentialReference[]
+  webhookEvents                   WebhookEvent[]
+  collections                     Collection[]
+  productReviews                  ProductReview[]
+  traceabilities                  Traceability[]
+  contentPages                    ContentPage[]
+  orderRiskFlags                  OrderRiskFlag[]
+  paymentTransactions             PaymentTransaction[]
+  refunds                         Refund[]
+  expenseCategories               ExpenseCategory[]
+  expenses                        Expense[]
+  staffTeams                      StaffTeam[]
+  businessPolicies                BusinessPolicy[]
+  leaveAdjustments                LeaveAdjustment[]
+  campaigns                       Campaign[]
+  automationRules                 AutomationRule[]
+  automationRuns                  AutomationRun[]
+  channelConversations            ChannelConversation[]
+  channelMessages                 ChannelMessage[]
+  stockTransfers                  StockTransfer[]
+  supplierBills                   SupplierBill[]
+  supplierPayments                SupplierPayment[]
+  retailLocations                 RetailLocation[]
+  posRegisters                    PosRegister[]
+  posShifts                       PosShift[]
+  wholesaleAccounts               WholesaleAccount[]
+  creditLedgerEntries             CreditLedgerEntry[]
+  quotes                          Quote[]
+  dealers                         Dealer[]
+  salesReps                       SalesRep[]
+  distributionRoutes              DistributionRoute[]
+  commissionEntries               CommissionEntry[]
+  accountingAccounts              AccountingAccount[]
+  accountMappings                 AccountMapping[]
+  fiscalPeriods                   FiscalPeriod[]
+  journalEntries                  JournalEntry[]
+  bankStatementLines              BankStatementLine[]
+  departments                     Department[]
+  employees                       Employee[]
+  attendances                     Attendance[]
+  leaveRequests                   LeaveRequest[]
+  boms                            Bom[]
+  workOrders                      WorkOrder[]
+  importExportShipments           ImportExportShipment[]
+  lcDocumentReferences            LcDocumentReference[]
+  tradeDocuments                  TradeDocument[]
+  landedCostItems                 LandedCostItem[]
+  approvalChains                  ApprovalChain[]
+  approvalRequests                ApprovalRequest[]
+  approvalDecisions               ApprovalDecision[]
+  approvalDelegations             ApprovalDelegation[]
 
   @@map("businesses")
 }
 
 model BusinessSettings {
-  businessId            String   @id
-  storeName             String
-  supportEmail          String?
-  supportPhone          String?
-  defaultLocale         String   @default("en")
-  guestCheckoutEnabled  Boolean  @default(true)
+  businessId               String   @id
+  storeName                String
+  supportEmail             String?
+  supportPhone             String?
+  defaultLocale            String   @default("en")
+  guestCheckoutEnabled     Boolean  @default(true)
   /// Owner-configured VAT (D-028): whether catalog prices already include VAT, and the BIN for invoices.
-  pricesIncludeTax      Boolean  @default(true)
-  vatRegistrationNumber String?
+  pricesIncludeTax         Boolean  @default(true)
+  vatRegistrationNumber    String?
   /// Owner-configured Cash on Delivery (D-030): on across Bangladesh by default.
-  codEnabled            Boolean  @default(true)
-  codMaxOrderMinor      Int?
+  codEnabled               Boolean  @default(true)
+  codMaxOrderMinor         Int?
   /// Default reorder level for variants without their own threshold.
-  lowStockThreshold     Int      @default(5)
+  lowStockThreshold        Int      @default(5)
   /// Days after delivery in which a customer may request a return (Gate 4).
-  returnWindowDays      Int      @default(7)
-  updatedAt             DateTime @updatedAt
+  returnWindowDays         Int      @default(7)
+  /// Gate 6: a shipment with no tracking update for this many days opens a STUCK exception (1–30).
+  stuckShipmentDays        Int      @default(3)
+  /// Gate 6: unconfirmed orders' stock reservations expire after this many hours (1–720). The order
+  /// itself is never cancelled automatically (D-047); it waits for staff review and a new reservation.
+  reservationExpiryHours   Int      @default(72)
+  reservationExpiryEnabled Boolean  @default(false)
+  updatedAt                DateTime @updatedAt
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
@@ -142,12 +209,22 @@ model OutboxEvent {
   lastError      String?
   idempotencyKey String       @unique
   processedAt    DateTime?
+  /// Gate 6 worker: who claimed the row and when (stale PROCESSING rows are recovered).
+  lockedAt       DateTime?
+  lockedBy       String?
+  /// Outcome note, e.g. "not dispatched" for events created before the Gate 6 worker existed.
+  note           String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  business   Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  dispatches MessageDispatch[]
+
+  // Gates 7–10
+  automationRuns AutomationRun[]
 
   @@index([status, availableAt])
+  @@index([status, lockedAt])
   @@index([businessId, type, createdAt])
   @@map("outbox_events")
 }
@@ -191,6 +268,14 @@ model User {
   assignedLeads   Lead[]          @relation("LeadAssignee")
   assignedTickets SupportTicket[] @relation("TicketAssignee")
   raisedTickets   SupportTicket[] @relation("TicketRequester")
+
+  // Gates 7–10
+  productReviews      ProductReview[]
+  salesRep            SalesRep?
+  employee            Employee?
+  approvalSteps       ApprovalStep[]
+  delegationsGiven    ApprovalDelegation[] @relation("DelegationFrom")
+  delegationsReceived ApprovalDelegation[] @relation("DelegationTo")
 
   @@index([kind, createdAt])
   @@map("users")
@@ -267,6 +352,9 @@ model Role {
   business Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
   staff    StaffMember[]
 
+  // Gates 7–10
+  approvalSteps ApprovalStep[]
+
   @@unique([businessId, key])
   @@map("roles")
 }
@@ -290,6 +378,11 @@ model StaffMember {
   business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
   user     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   role     Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  // Gates 7–10
+  staffScope  StaffScope?
+  teamMembers StaffTeamMember[]
+  teamScope   StaffTeamScope?
 
   @@index([businessId, status])
   @@map("staff_members")
@@ -396,13 +489,14 @@ model Category {
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
-  business                 Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  parent                   Category?           @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children                 Category[]          @relation("CategoryTree")
+  business                 Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  parent                   Category?            @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children                 Category[]           @relation("CategoryTree")
   attributes               CategoryAttribute[]
-  primaryProducts          Product[]           @relation("PrimaryCategory")
+  primaryProducts          Product[]            @relation("PrimaryCategory")
   productCategories        ProductCategory[]
-  frequentlyBoughtProducts Product[]           @relation("FrequentlyBoughtCategory")
+  frequentlyBoughtProducts Product[]            @relation("FrequentlyBoughtCategory")
+  categoryRestriction      CategoryRestriction?
 
   @@unique([businessId, slug])
   @@index([businessId, parentId, sortOrder])
@@ -470,6 +564,7 @@ enum ProductStatus {
 enum ProductType {
   SIMPLE
   VARIANT
+  BUNDLE
 }
 
 model Product {
@@ -540,6 +635,11 @@ model Product {
   frequentlyBoughtCategory Category?                 @relation("FrequentlyBoughtCategory", fields: [frequentlyBoughtCategoryId], references: [id], onDelete: SetNull)
   frequentlyBought         ProductFrequentlyBought[] @relation("FrequentlyBoughtSource")
   frequentlyBoughtWith     ProductFrequentlyBought[] @relation("FrequentlyBoughtRelated")
+
+  // Gates 7–10
+  collectionProducts CollectionProduct[]
+  productReviews     ProductReview[]
+  productRestriction ProductRestriction?
 
   @@unique([businessId, slug])
   @@index([businessId, status, publishedAt])
@@ -617,6 +717,17 @@ model ProductVariant {
   orderItems        OrderItem[]
   stockReservations StockReservation[]
 
+  // Gates 7–10
+  bundleItems        BundleItem[]        @relation("BundleParent")
+  usedInBundles      BundleItem[]        @relation("BundleComponent")
+  traceabilities     Traceability[]
+  stockTransferItems StockTransferItem[]
+  priceRules         PriceRule[]
+  quoteItems         QuoteItem[]
+  boms               Bom[]
+  bomItems           BomItem[]
+  workOrderMaterials WorkOrderMaterial[]
+
   @@unique([businessId, sku])
   @@unique([businessId, barcode])
   @@unique([productId, combinationKey])
@@ -650,6 +761,10 @@ model PriceList {
 
   business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
   prices   VariantPrice[]
+
+  // Gates 7–10
+  wholesaleAccounts WholesaleAccount[]
+  priceRules        PriceRule[]
 
   @@unique([businessId, code])
   @@map("price_lists")
@@ -792,6 +907,13 @@ model Warehouse {
   purchaseOrders PurchaseOrder[]
   receipts       GoodsReceipt[]
 
+  // Gates 7–10
+  traceabilities  Traceability[]
+  transfersOut    StockTransfer[]  @relation("TransferFrom")
+  transfersIn     StockTransfer[]  @relation("TransferTo")
+  retailLocations RetailLocation[]
+  workOrders      WorkOrder[]
+
   @@unique([businessId, code])
   @@map("warehouses")
 }
@@ -822,6 +944,10 @@ enum StockMovementType {
   RELEASE
   SALE
   RETURN_RESTOCK
+  TRANSFER_OUT
+  TRANSFER_IN
+  PRODUCTION_CONSUME
+  PRODUCTION_OUTPUT
 }
 
 enum ActorKind {
@@ -895,6 +1021,10 @@ model Supplier {
   business       Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
   purchaseOrders PurchaseOrder[]
 
+  // Gates 7–10
+  supplierBills         SupplierBill[]
+  importExportShipments ImportExportShipment[]
+
   @@index([businessId, isActive])
   @@map("suppliers")
 }
@@ -926,6 +1056,11 @@ model PurchaseOrder {
   warehouse Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   items     PurchaseOrderItem[]
   receipts  GoodsReceipt[]
+
+  // Gates 7–10
+  supplierBills         SupplierBill[]
+  importExportShipments ImportExportShipment[]
+  vat                   PurchaseOrderVat?
 
   @@unique([businessId, number])
   @@index([businessId, status, createdAt])
@@ -962,6 +1097,10 @@ model GoodsReceipt {
   purchaseOrder PurchaseOrder?     @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   warehouse     Warehouse          @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   items         GoodsReceiptItem[]
+
+  // Gates 7–10
+  traceabilities Traceability[]
+  vat            GoodsReceiptVat?
 
   @@unique([businessId, number])
   @@index([businessId, receivedAt])
@@ -1020,6 +1159,12 @@ model Customer {
   tasks             FollowUpTask[]
   tickets           SupportTicket[]
   calls             CallLog[]
+  // Gate 6 messaging
+  messageDispatches MessageDispatch[]
+
+  // Gates 7–10
+  channelConversations ChannelConversation[]
+  wholesaleAccount     WholesaleAccount?
 
   @@unique([businessId, phoneE164])
   @@index([businessId, createdAt])
@@ -1179,6 +1324,10 @@ enum OrderStatus {
 
 enum PaymentMethod {
   COD
+  CASH
+  BANK
+  GATEWAY
+  CREDIT
 }
 
 enum PaymentStatus {
@@ -1188,50 +1337,58 @@ enum PaymentStatus {
   REMITTED
   FAILED_COLLECTION
   VOID
+  INITIATED
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
 }
 
 model Order {
-  id               String        @id @default(cuid())
-  businessId       String
-  number           String
+  id                   String        @id @default(cuid())
+  businessId           String
+  number               String
   /// Unguessable token for the customer's confirmation link (never the order id or number).
-  publicToken      String        @unique
-  source           OrderSource
-  status           OrderStatus
-  paymentMethod    PaymentMethod
-  paymentStatus    PaymentStatus
-  customerId       String
+  publicToken          String        @unique
+  source               OrderSource
+  status               OrderStatus
+  paymentMethod        PaymentMethod
+  paymentStatus        PaymentStatus
+  customerId           String
   /// Immutable snapshots (FR-ORD-02)
-  contactName      String
-  contactPhoneE164 String
-  contactEmail     String?
-  shippingAddress  Json
-  shippingZoneName String?
-  currency         String        @default("BDT") @db.Char(3)
-  subtotalMinor    Int
-  discountMinor    Int           @default(0)
-  shippingMinor    Int           @default(0)
-  codFeeMinor      Int           @default(0)
-  taxMinor         Int           @default(0)
-  pricesIncludeTax Boolean
-  totalMinor       Int
-  couponCode       String?
-  customerNote     String?
+  contactName          String
+  contactPhoneE164     String
+  contactEmail         String?
+  shippingAddress      Json
+  shippingZoneName     String?
+  currency             String        @default("BDT") @db.Char(3)
+  subtotalMinor        Int
+  discountMinor        Int           @default(0)
+  shippingMinor        Int           @default(0)
+  codFeeMinor          Int           @default(0)
+  taxMinor             Int           @default(0)
+  pricesIncludeTax     Boolean
+  totalMinor           Int
+  couponCode           String?
+  customerNote         String?
   /// Prevents duplicate orders from double submits and retries.
-  idempotencyKey   String        @unique
-  placedByUserId   String?
-  placedAt         DateTime      @default(now())
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  idempotencyKey       String        @unique
+  placedByUserId       String?
+  placedAt             DateTime      @default(now())
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
   /// Workflow timestamps, set by src/modules/orders/order-workflow.ts.
-  confirmedAt      DateTime?
-  shippedAt        DateTime?
-  deliveredAt      DateTime?
-  cancelledAt      DateTime?
-  cancelReason     String?
+  confirmedAt          DateTime?
+  shippedAt            DateTime?
+  deliveredAt          DateTime?
+  cancelledAt          DateTime?
+  cancelReason         String?
   /// Manual courier tracking (live courier APIs arrive with credentials, Gate 6/9).
-  courierName      String?
-  trackingCode     String?
+  courierName          String?
+  trackingCode         String?
+  /// Gate 6: set when the reservation-expiry job released this unconfirmed order's stock. The order
+  /// cannot be confirmed until staff re-reserve stock successfully (which clears it).
+  reservationExpiredAt DateTime?
 
   business         Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
   customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -1246,6 +1403,18 @@ model Order {
   calls            CallLog[]
   tickets          SupportTicket[]
   tasks            FollowUpTask[]
+  shipments        Shipment[]
+
+  // Gates 7–10
+  productReviews      ProductReview[]
+  orderRiskFlags      OrderRiskFlag[]
+  orderAssignment     OrderAssignment?
+  orderAttribution    OrderAttribution?
+  refunds             Refund[]
+  posSale             PosSale?
+  creditLedgerEntries CreditLedgerEntry[]
+  quote               Quote?
+  commissionEntry     CommissionEntry?
 
   @@unique([businessId, number])
   @@index([businessId, status, createdAt])
@@ -1276,6 +1445,9 @@ model OrderItem {
   order       Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
   variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
   returnItems ReturnItem[]
+
+  // Gates 7–10
+  traceabilities Traceability[]
 
   @@index([orderId])
   @@index([variantId])
@@ -1328,7 +1500,12 @@ model Payment {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order           Order               @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  remittanceItems CodRemittanceItem[]
+
+  // Gates 7–10
+  paymentTransactions PaymentTransaction[]
+  refunds             Refund[]
 
   @@index([orderId])
   @@index([status])
@@ -1496,6 +1673,9 @@ model Lead {
   assignee User?          @relation("LeadAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   tasks    FollowUpTask[]
   calls    CallLog[]
+
+  // Gates 7–10
+  channelConversations ChannelConversation[]
 
   @@unique([businessId, number])
   @@index([businessId, stage, createdAt])
@@ -1730,11 +1910,17 @@ model ReturnRequest {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   closedAt       DateTime?
+  /// Till returns only: "pos-return:<orderId>:<form key>", so a repeat of the same form is
+  /// recognised even when nothing was refunded. Null for other returns and older rows.
+  idempotencyKey String?           @unique
 
   business   Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
   order      Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
   items      ReturnItem[]
   creditNote CreditNote?
+
+  // Gates 7–10
+  refunds Refund[]
 
   @@unique([businessId, number])
   @@index([orderId])
@@ -1812,6 +1998,8 @@ enum ReservationStatus {
   ACTIVE
   RELEASED
   CONSUMED
+  /// Released by the reservation-expiry job (Gate 6); the order stays open for staff review.
+  EXPIRED
 }
 
 model StockReservation {
@@ -1881,4 +2069,2250 @@ model NewsletterSubscriber {
 
   @@unique([businessId, email])
   @@map("newsletter_subscribers")
+}
+
+// ---------------------------------------------------------------------------
+// Gate 6: couriers, shipments, COD remittance, messaging and the job worker (WP6.1–6.4).
+// Provider credentials are never stored here: `credentialRef` names an environment variable.
+// A provider can only be SANDBOX/ACTIVE once credentials exist AND a real check succeeded
+// (database CHECK). Everything works in manual mode without any provider.
+// ---------------------------------------------------------------------------
+
+enum ProviderStatus {
+  UNCONFIGURED
+  SANDBOX
+  ACTIVE
+  DISABLED
+}
+
+/// SRS §9 shipment lifecycle. Transitions are validated in src/modules/shipments/transitions.ts.
+enum ShipmentStatus {
+  NOT_BOOKED
+  BOOKED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RTO_INITIATED
+  RETURNED_TO_ORIGIN
+  EXCEPTION
+}
+
+enum ShipmentEventSource {
+  MANUAL
+  WEBHOOK
+  POLL
+  SYSTEM
+  BACKFILL
+}
+
+enum TrackingExceptionKind {
+  STUCK
+  MISSING_UPDATE
+  DELIVERY_FAILED
+  DAMAGED
+  RETURNED_TO_ORIGIN
+  ADDRESS_ISSUE
+  CUSTOMER_UNREACHABLE
+  OTHER
+}
+
+enum TrackingExceptionStatus {
+  OPEN
+  RESOLVED
+}
+
+enum RemittanceStatus {
+  DRAFT
+  /// Every item matched; matched payments are REMITTED. Immutable.
+  RECONCILED
+  /// Reconciled with at least one mismatched item left for follow-up. Immutable.
+  DISPUTED
+  /// A draft abandoned before reconciliation (kept for history, never deleted).
+  VOID
+}
+
+enum RemittanceItemResult {
+  MATCHED
+  SHORT
+  OVER
+  NOT_DELIVERED
+  UNKNOWN_PARCEL
+}
+
+enum CourierChargeKind {
+  DELIVERY
+  COD_FEE
+  RETURN
+  OTHER
+}
+
+enum MessageChannel {
+  SMS
+  EMAIL
+}
+
+enum MessagePurpose {
+  TRANSACTIONAL
+  MARKETING
+}
+
+/// SENT/DELIVERED are only possible with a real provider message id (database CHECK).
+enum DispatchStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  SKIPPED_NO_CONSENT
+  SKIPPED_NO_RECIPIENT
+  UNCONFIGURED
+}
+
+/// A courier the business hands parcels to. Manual booking always works; `adapter` names a
+/// future API integration (steadfast, pathao, redx…) that stays UNCONFIGURED without credentials.
+model CourierProvider {
+  id             String         @id @default(cuid())
+  businessId     String
+  code           String
+  name           String
+  adapter        String?
+  manualEnabled  Boolean        @default(true)
+  apiStatus      ProviderStatus @default(UNCONFIGURED)
+  /// Name of the environment variable holding the credentials, never the secret itself.
+  credentialRef  String?
+  verifiedAt     DateTime?
+  lastCheckAt    DateTime?
+  lastCheckError String?
+  active         Boolean        @default(true)
+  sortOrder      Int            @default(0)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  shipments        Shipment[]
+  remittances      CodRemittance[]
+  courierSlaTarget CourierSlaTarget?
+
+  @@unique([businessId, code])
+  @@map("courier_providers")
+}
+
+/// One parcel handed to a courier. orders.courierName/trackingCode stay in sync for existing readers.
+model Shipment {
+  id                    String          @id @default(cuid())
+  businessId            String
+  orderId               String
+  providerId            String
+  status                ShipmentStatus  @default(NOT_BOOKED)
+  /// The active status before an EXCEPTION, so the shipment can resume where it was.
+  statusBeforeException ShipmentStatus?
+  trackingCode          String?
+  consignmentId         String?
+  currency              String          @default("BDT") @db.Char(3)
+  codAmountMinor        Int             @default(0)
+  /// Charge quoted at booking; actual charges are courier_charges rows.
+  chargeMinor           Int?
+  bookedAt              DateTime?
+  bookedById            String?
+  pickedUpAt            DateTime?
+  deliveredAt           DateTime?
+  returnedAt            DateTime?
+  lastEventAt           DateTime?
+  cancelledAt           DateTime?
+  cancelReason          String?
+  /// Created by the Gate 6 migration from an existing order's courier/tracking fields.
+  backfilled            Boolean         @default(false)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  business        Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order           Order               @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  provider        CourierProvider     @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  events          ShipmentEvent[]
+  exceptions      TrackingException[]
+  remittanceItems CodRemittanceItem[]
+  charges         CourierCharge[]
+
+  @@index([orderId])
+  @@index([businessId, status, lastEventAt])
+  @@index([providerId, trackingCode])
+  @@map("shipments")
+}
+
+/// Append-only shipment timeline. dedupKey makes repeated events (double clicks, webhook
+/// retries, polling) a no-op.
+model ShipmentEvent {
+  id                String              @id @default(cuid())
+  shipmentId        String
+  fromStatus        ShipmentStatus?
+  status            ShipmentStatus
+  providerStatusRaw String?
+  note              String?
+  location          String?
+  occurredAt        DateTime
+  recordedAt        DateTime            @default(now())
+  source            ShipmentEventSource
+  actorId           String?
+  dedupKey          String              @unique
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+
+  @@index([shipmentId, occurredAt])
+  @@map("shipment_events")
+}
+
+/// Needs staff review; never cancels or refunds anything automatically.
+model TrackingException {
+  id           String                  @id @default(cuid())
+  shipmentId   String
+  kind         TrackingExceptionKind
+  status       TrackingExceptionStatus @default(OPEN)
+  note         String?
+  openedAt     DateTime                @default(now())
+  /// Null when opened by the system (stuck detection).
+  openedById   String?
+  resolvedAt   DateTime?
+  resolvedById String?
+  resolution   String?
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+
+  @@index([status, openedAt])
+  @@index([shipmentId])
+  @@map("tracking_exceptions")
+}
+
+/// A courier's COD statement. differenceMinor = received + charges − expected (database CHECK).
+model CodRemittance {
+  id              String           @id @default(cuid())
+  businessId      String
+  number          String
+  providerId      String
+  statementRef    String
+  statementDate   DateTime         @db.Date
+  currency        String           @default("BDT") @db.Char(3)
+  expectedMinor   Int              @default(0)
+  receivedMinor   Int              @default(0)
+  chargesMinor    Int              @default(0)
+  differenceMinor Int              @default(0)
+  status          RemittanceStatus @default(DRAFT)
+  note            String?
+  createdById     String?
+  reconciledById  String?
+  reconciledAt    DateTime?
+  voidedById      String?
+  voidedAt        DateTime?
+  voidReason      String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  business Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  provider CourierProvider     @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  items    CodRemittanceItem[]
+  charges  CourierCharge[]
+
+  @@unique([businessId, number])
+  @@index([providerId, statementDate])
+  @@map("cod_remittances")
+}
+
+/// One statement line. settledAt is set only for MATCHED lines when the remittance is reconciled;
+/// a payment or shipment can be settled at most once (partial unique indexes).
+model CodRemittanceItem {
+  id             String               @id @default(cuid())
+  remittanceId   String
+  shipmentId     String?
+  paymentId      String?
+  trackingCode   String
+  expectedMinor  Int                  @default(0)
+  collectedMinor Int                  @default(0)
+  chargeMinor    Int                  @default(0)
+  result         RemittanceItemResult
+  note           String?
+  settledAt      DateTime?
+  createdAt      DateTime             @default(now())
+
+  remittance CodRemittance @relation(fields: [remittanceId], references: [id], onDelete: Restrict)
+  shipment   Shipment?     @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  payment    Payment?      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([remittanceId, trackingCode])
+  @@index([shipmentId])
+  @@index([paymentId])
+  @@map("cod_remittance_items")
+}
+
+/// Courier charges. Never deleted or edited; a wrong charge is voided (who/when/why kept).
+model CourierCharge {
+  id             String            @id @default(cuid())
+  shipmentId     String
+  remittanceId   String?
+  kind           CourierChargeKind
+  currency       String            @default("BDT") @db.Char(3)
+  amountMinor    Int
+  note           String?
+  recordedById   String?
+  idempotencyKey String            @unique
+  voidedAt       DateTime?
+  voidedById     String?
+  voidReason     String?
+  createdAt      DateTime          @default(now())
+
+  shipment   Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  remittance CodRemittance? @relation(fields: [remittanceId], references: [id], onDelete: Restrict)
+
+  @@index([shipmentId])
+  @@index([remittanceId])
+  @@map("courier_charges")
+}
+
+/// SMS/email provider configuration (no row = UNCONFIGURED). Credentials live in the environment.
+model MessagingProvider {
+  id             String         @id @default(cuid())
+  businessId     String
+  channel        MessageChannel
+  adapter        String
+  status         ProviderStatus @default(UNCONFIGURED)
+  credentialRef  String?
+  verifiedAt     DateTime?
+  lastCheckAt    DateTime?
+  lastCheckError String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, channel, adapter])
+  @@map("messaging_providers")
+}
+
+/// Editable message template. Built-in English defaults live in code and apply when no row exists.
+model NotificationTemplate {
+  id          String         @id @default(cuid())
+  businessId  String
+  event       String
+  channel     MessageChannel
+  locale      String         @default("en")
+  purpose     MessagePurpose @default(TRANSACTIONAL)
+  subject     String?
+  body        String
+  active      Boolean        @default(true)
+  version     Int            @default(1)
+  updatedById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  business   Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  dispatches MessageDispatch[]
+
+  @@unique([businessId, event, channel, locale])
+  @@map("notification_templates")
+}
+
+/// One message for one recipient on one channel. dedupKey (outbox event + event + channel) means a
+/// re-processed outbox event can never produce a second message.
+model MessageDispatch {
+  id                String         @id @default(cuid())
+  businessId        String
+  outboxEventId     String?
+  templateId        String?
+  templateVersion   Int?
+  event             String
+  orderId           String?
+  customerId        String?
+  channel           MessageChannel
+  purpose           MessagePurpose
+  locale            String         @default("en")
+  recipientMasked   String?
+  recipientHash     String?
+  status            DispatchStatus @default(QUEUED)
+  provider          String?
+  providerMessageId String?
+  attempts          Int            @default(0)
+  lastError         String?
+  renderedSubject   String?
+  renderedBody      String?
+  dedupKey          String         @unique
+  queuedAt          DateTime       @default(now())
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  failedAt          DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  business    Business               @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  outboxEvent OutboxEvent?           @relation(fields: [outboxEventId], references: [id], onDelete: SetNull)
+  template    NotificationTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  customer    Customer?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  events      MessageDispatchEvent[]
+
+  // Gates 7–10
+  campaignDispatch CampaignDispatch?
+
+  @@index([businessId, status, createdAt])
+  @@index([orderId])
+  @@index([customerId, createdAt])
+  @@map("message_dispatches")
+}
+
+/// Append-only delivery status history of a dispatch.
+model MessageDispatchEvent {
+  id         String         @id @default(cuid())
+  dispatchId String
+  status     DispatchStatus
+  detail     String?
+  createdAt  DateTime       @default(now())
+
+  dispatch MessageDispatch @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+
+  @@index([dispatchId, createdAt])
+  @@map("message_dispatch_events")
+}
+
+/// Liveness of each worker process (admin health card).
+model WorkerHeartbeat {
+  id             String    @id
+  hostname       String
+  pid            Int
+  startedAt      DateTime  @default(now())
+  lastBeatAt     DateTime  @default(now())
+  stoppedAt      DateTime?
+  processedCount Int       @default(0)
+  failedCount    Int       @default(0)
+  lastError      String?
+  version        String?
+
+  @@index([lastBeatAt])
+  @@map("worker_heartbeats")
+}
+
+/// One run of a scheduled job (stuck-shipment detection, reservation expiry).
+model JobRun {
+  id         String    @id @default(cuid())
+  job        String
+  businessId String?
+  workerId   String?
+  status     String    @default("RUNNING")
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  result     Json?
+  error      String?
+
+  @@index([job, startedAt])
+  @@map("job_runs")
+}
+
+// ---------------------------------------------------------------------------
+// Platform: feature flags, integrations, webhooks, staff scope, theme (Gates 7-9)
+// ---------------------------------------------------------------------------
+
+/// Owner switch for an optional module. No row = off for Release 2/3 modules.
+model FeatureFlag {
+  businessId  String
+  moduleKey   String
+  enabled     Boolean  @default(false)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@id([businessId, moduleKey])
+  @@map("feature_flags")
+}
+
+/// Storefront theme values (SRS §4). One validated document per business.
+model StorefrontTheme {
+  businessId  String   @id
+  data        Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@map("storefront_themes")
+}
+
+enum IntegrationKind {
+  PAYMENT
+  META
+  VOICE
+  ACCOUNTING
+}
+
+/// Integrations other than couriers and SMS/email (those have their own tables).
+/// credentialRef is the NAME of an environment variable, never a secret (D-055).
+model IntegrationCredentialReference {
+  id             String          @id @default(cuid())
+  businessId     String
+  kind           IntegrationKind
+  adapter        String
+  status         ProviderStatus  @default(UNCONFIGURED)
+  credentialRef  String?
+  verifiedAt     DateTime?
+  lastCheckAt    DateTime?
+  lastCheckError String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, kind, adapter])
+  @@map("integration_credential_references")
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+/// Signature-verified provider callbacks; (provider, externalId) makes a retry a no-op.
+model WebhookEvent {
+  id          String        @id @default(cuid())
+  businessId  String
+  provider    String
+  kind        String
+  externalId  String
+  status      WebhookStatus @default(RECEIVED)
+  payload     Json
+  attempts    Int           @default(0)
+  error       String?
+  processedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, externalId])
+  @@index([businessId, status, createdAt])
+  @@map("webhook_events")
+}
+
+/// Record scoping for a staff member (SRS §5). Empty arrays = not limited.
+model StaffScope {
+  staffId      String   @id
+  assignedOnly Boolean  @default(false)
+  warehouseIds String[]
+  locationIds  String[]
+  updatedAt    DateTime @updatedAt
+
+  staff StaffMember @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@map("staff_scopes")
+}
+
+// ---------------------------------------------------------------------------
+// Catalog and content: collections, reviews, bundles, restrictions, traceability, pages (R1 scope)
+// ---------------------------------------------------------------------------
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Collection {
+  id             String        @id @default(cuid())
+  businessId     String
+  slug           String
+  name           String
+  description    String?
+  status         PublishStatus @default(DRAFT)
+  sortOrder      Int           @default(0)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  collectionProducts CollectionProduct[]
+
+  @@unique([businessId, slug])
+  @@map("collections")
+}
+
+model CollectionProduct {
+  collectionId String
+  productId    String
+  sortOrder    Int    @default(0)
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, productId])
+  @@index([productId])
+  @@map("collection_products")
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// One review per account per product, shown only after moderation (PRD §5).
+model ProductReview {
+  id            String       @id @default(cuid())
+  businessId    String
+  productId     String
+  userId        String
+  orderId       String?
+  authorName    String
+  rating        Int
+  title         String?
+  body          String
+  status        ReviewStatus @default(PENDING)
+  moderatedById String?
+  moderatedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order    Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@unique([productId, userId])
+  @@index([businessId, status, createdAt])
+  @@index([userId])
+  @@index([orderId])
+  @@map("product_reviews")
+}
+
+/// A bundle variant is sold as one unit and stocked as its components (PRD §5).
+model BundleItem {
+  bundleVariantId    String
+  componentVariantId String
+  quantity           Int
+
+  bundleVariant    ProductVariant @relation("BundleParent", fields: [bundleVariantId], references: [id], onDelete: Cascade)
+  componentVariant ProductVariant @relation("BundleComponent", fields: [componentVariantId], references: [id], onDelete: Restrict)
+
+  @@id([bundleVariantId, componentVariantId])
+  @@index([componentVariantId])
+  @@map("bundle_items")
+}
+
+/// Availability, market and return restrictions per product (SRS §3).
+model ProductRestriction {
+  productId        String   @id
+  blockedDistricts String[]
+  nonReturnable    Boolean  @default(false)
+  complianceTags   String[]
+  note             String?
+  updatedAt        DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("product_restrictions")
+}
+
+/// Batch/expiry or serial records, only where the product's tracking mode requires them (SRS §3).
+model Traceability {
+  id             String    @id @default(cuid())
+  businessId     String
+  variantId      String
+  warehouseId    String
+  batchNo        String?
+  lotNo          String?
+  expiryDate     DateTime? @db.Date
+  serialNo       String?
+  warrantyMonths Int?
+  quantity       Int       @default(1)
+  goodsReceiptId String?
+  orderItemId    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  business     Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  variant      ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  warehouse    Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  goodsReceipt GoodsReceipt?  @relation(fields: [goodsReceiptId], references: [id], onDelete: SetNull)
+  orderItem    OrderItem?     @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+
+  @@unique([businessId, serialNo])
+  @@index([businessId, expiryDate])
+  @@index([variantId])
+  @@index([warehouseId])
+  @@index([goodsReceiptId])
+  @@index([orderItemId])
+  @@map("traceability")
+}
+
+/// /pages/[slug]: policies, FAQ, about, terms, privacy. Never raw HTML.
+model ContentPage {
+  id             String        @id @default(cuid())
+  businessId     String
+  slug           String
+  title          String
+  body           String
+  status         PublishStatus @default(DRAFT)
+  showInFooter   Boolean       @default(false)
+  sortOrder      Int           @default(0)
+  seoTitle       String?
+  seoDescription String?
+  publishedAt    DateTime?
+  updatedById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, slug])
+  @@map("content_pages")
+}
+
+// ---------------------------------------------------------------------------
+// Order and payment extensions: risk, assignment, attribution, gateway transactions, refunds
+// ---------------------------------------------------------------------------
+
+enum RiskFlagStatus {
+  OPEN
+  CLEARED
+  CONFIRMED
+}
+
+/// Fraud/risk flags on an order (PRD §7, ARCHITECTURE §3 Order.riskFlags).
+model OrderRiskFlag {
+  id           String         @id @default(cuid())
+  businessId   String
+  orderId      String
+  kind         String
+  note         String?
+  status       RiskFlagStatus @default(OPEN)
+  resolvedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, kind])
+  @@index([businessId, status])
+  @@map("order_risk_flags")
+}
+
+/// Order owner for assigned-record scoping (ARCHITECTURE §3 Order.assignedToId).
+model OrderAssignment {
+  orderId      String   @id
+  assigneeId   String
+  assignedById String?
+  assignedAt   DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([assigneeId])
+  @@map("order_assignments")
+}
+
+/// Campaign attribution captured at checkout (PRD §4 R2).
+model OrderAttribution {
+  orderId     String   @id
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  referrer    String?
+  createdAt   DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([utmCampaign])
+  @@map("order_attributions")
+}
+
+enum PaymentTransactionKind {
+  INITIATE
+  CALLBACK
+  VERIFY
+  REFUND
+  RECONCILE
+}
+
+enum PaymentTransactionStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// Append-only provider events for a payment (ARCHITECTURE §3).
+model PaymentTransaction {
+  id                String                   @id @default(cuid())
+  businessId        String
+  paymentId         String
+  provider          String
+  kind              PaymentTransactionKind
+  status            PaymentTransactionStatus @default(PENDING)
+  amountMinor       Int
+  currency          String                   @default("BDT") @db.Char(3)
+  providerRef       String?
+  signatureVerified Boolean                  @default(false)
+  detail            Json?
+  idempotencyKey    String                   @unique
+  createdAt         DateTime                 @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  payment  Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([provider, providerRef])
+  @@index([paymentId])
+  @@map("payment_transactions")
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// SUCCEEDED only when staff record the payout or the gateway confirms it.
+model Refund {
+  id             String        @id @default(cuid())
+  businessId     String
+  number         String
+  orderId        String
+  paymentId      String?
+  returnId       String?
+  posShiftId     String?
+  method         PaymentMethod
+  status         RefundStatus  @default(PENDING)
+  currency       String        @default("BDT") @db.Char(3)
+  amountMinor    Int
+  reason         String
+  providerRef    String?
+  failure        String?
+  idempotencyKey String        @unique
+  requestedById  String?
+  completedById  String?
+  completedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order    Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment  Payment?       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  return   ReturnRequest? @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  posShift PosShift?      @relation(fields: [posShiftId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, number])
+  @@index([orderId])
+  @@index([paymentId])
+  @@index([returnId])
+  @@index([posShiftId])
+  @@map("refunds")
+}
+
+// ---------------------------------------------------------------------------
+// Finance (Gate 7, WP7.4): expense register. Operational records, not formal accounts.
+// ---------------------------------------------------------------------------
+
+model ExpenseCategory {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  expenses Expense[]
+
+  @@unique([businessId, name])
+  @@map("expense_categories")
+}
+
+/// Never edited once saved; a wrong entry is voided with a reason.
+model Expense {
+  id           String        @id @default(cuid())
+  businessId   String
+  number       String
+  categoryId   String
+  amountMinor  Int
+  currency     String        @default("BDT") @db.Char(3)
+  method       PaymentMethod
+  spentOn      DateTime      @db.Date
+  payee        String?
+  reference    String?
+  note         String?
+  recordedById String?
+  voidedAt     DateTime?
+  voidedById   String?
+  voidReason   String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  branch   ExpenseBranch?
+
+  @@unique([businessId, number])
+  @@index([businessId, spentOn])
+  @@index([categoryId])
+  @@map("expenses")
+}
+
+// ---------------------------------------------------------------------------
+// Marketing and automation (Gate 9)
+// ---------------------------------------------------------------------------
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  CANCELLED
+}
+
+/// Consent-governed campaign. Each recipient is a message_dispatches row (purpose MARKETING).
+model Campaign {
+  id           String         @id @default(cuid())
+  businessId   String
+  name         String
+  channel      MessageChannel
+  subject      String?
+  body         String
+  segment      Json
+  status       CampaignStatus @default(DRAFT)
+  scheduledAt  DateTime?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  cancelReason String?
+  createdById  String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  business           Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  campaignDispatches CampaignDispatch[]
+
+  @@unique([businessId, name])
+  @@index([businessId, status, createdAt])
+  @@map("campaigns")
+}
+
+/// Links a campaign to its dispatches (no second recipient or status table).
+model CampaignDispatch {
+  dispatchId String @id
+  campaignId String
+
+  dispatch MessageDispatch @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+  campaign Campaign        @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  @@index([campaignId])
+  @@map("campaign_dispatches")
+}
+
+/// event → conditions → actions, run by the existing outbox worker (PRD §11).
+model AutomationRule {
+  id          String   @id @default(cuid())
+  businessId  String
+  name        String
+  event       String
+  conditions  Json
+  actions     Json
+  active      Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business       Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  automationRuns AutomationRun[]
+
+  @@unique([businessId, name])
+  @@index([businessId, event, active])
+  @@map("automation_rules")
+}
+
+/// One run per rule and outbox event (idempotent).
+model AutomationRun {
+  id            String   @id @default(cuid())
+  businessId    String
+  ruleId        String
+  outboxEventId String
+  succeeded     Boolean
+  detail        Json?
+  createdAt     DateTime @default(now())
+
+  business    Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  rule        AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  outboxEvent OutboxEvent    @relation(fields: [outboxEventId], references: [id], onDelete: Restrict)
+
+  @@unique([ruleId, outboxEventId])
+  @@index([outboxEventId])
+  @@map("automation_runs")
+}
+
+/// Inbox conversations from permitted Meta APIs (verified webhooks only; PRD §4 R2).
+model ChannelConversation {
+  id            String    @id @default(cuid())
+  businessId    String
+  provider      String
+  externalId    String
+  displayName   String?
+  customerId    String?
+  leadId        String?
+  assigneeId    String?
+  closedAt      DateTime?
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  business        Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer        Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  lead            Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  channelMessages ChannelMessage[]
+
+  @@unique([businessId, provider, externalId])
+  @@index([businessId, lastMessageAt])
+  @@index([customerId])
+  @@index([leadId])
+  @@map("channel_conversations")
+}
+
+enum ChannelMessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+model ChannelMessage {
+  id             String                  @id @default(cuid())
+  businessId     String
+  conversationId String
+  direction      ChannelMessageDirection
+  externalId     String
+  body           String
+  authorId       String?
+  sentAt         DateTime
+  createdAt      DateTime                @default(now())
+
+  business     Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  conversation ChannelConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, externalId])
+  @@map("channel_messages")
+}
+
+// ---------------------------------------------------------------------------
+// Multi-warehouse and supplier payables (Gate 9; AP: PRD §13)
+// ---------------------------------------------------------------------------
+
+enum TransferStatus {
+  DRAFT
+  IN_TRANSIT
+  RECEIVED
+  CANCELLED
+}
+
+model StockTransfer {
+  id              String         @id @default(cuid())
+  businessId      String
+  number          String
+  fromWarehouseId String
+  toWarehouseId   String
+  status          TransferStatus @default(DRAFT)
+  note            String?
+  createdById     String?
+  dispatchedById  String?
+  dispatchedAt    DateTime?
+  receivedById    String?
+  receivedAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  fromWarehouse      Warehouse           @relation("TransferFrom", fields: [fromWarehouseId], references: [id], onDelete: Restrict)
+  toWarehouse        Warehouse           @relation("TransferTo", fields: [toWarehouseId], references: [id], onDelete: Restrict)
+  stockTransferItems StockTransferItem[]
+
+  @@unique([businessId, number])
+  @@index([businessId, status])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id          String @id @default(cuid())
+  transferId  String
+  variantId   String
+  quantity    Int
+  receivedQty Int    @default(0)
+
+  transfer StockTransfer  @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  variant  ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([transferId, variantId])
+  @@index([variantId])
+  @@map("stock_transfer_items")
+}
+
+enum BillStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  VOID
+}
+
+model SupplierBill {
+  id              String     @id @default(cuid())
+  businessId      String
+  number          String
+  supplierId      String
+  purchaseOrderId String?
+  supplierRef     String
+  billDate        DateTime   @db.Date
+  dueDate         DateTime?  @db.Date
+  currency        String     @default("BDT") @db.Char(3)
+  amountMinor     BigInt
+  paidMinor       BigInt     @default(0)
+  status          BillStatus @default(UNPAID)
+  note            String?
+  createdById     String?
+  voidReason      String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  supplier         Supplier          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder    PurchaseOrder?    @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  supplierPayments SupplierPayment[]
+  vat              SupplierBillVat?
+
+  @@unique([businessId, number])
+  @@unique([supplierId, supplierRef])
+  @@index([businessId, status, dueDate])
+  @@index([purchaseOrderId])
+  @@map("supplier_bills")
+}
+
+model SupplierPayment {
+  id             String        @id @default(cuid())
+  businessId     String
+  billId         String
+  currency       String        @default("BDT") @db.Char(3)
+  amountMinor    BigInt
+  method         PaymentMethod
+  paidOn         DateTime      @db.Date
+  reference      String?
+  idempotencyKey String        @unique
+  recordedById   String?
+  createdAt      DateTime      @default(now())
+
+  business Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  bill     SupplierBill @relation(fields: [billId], references: [id], onDelete: Restrict)
+
+  @@index([billId])
+  @@map("supplier_payments")
+}
+
+// ---------------------------------------------------------------------------
+// POS (Gate 9). A sale is an Order (source POS) with ordinary Payment rows; these tables add the till.
+// ---------------------------------------------------------------------------
+
+model RetailLocation {
+  id          String   @id @default(cuid())
+  businessId  String
+  code        String
+  name        String
+  address     String?
+  phone       String?
+  warehouseId String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  warehouse    Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  posRegisters PosRegister[]
+  expenses     ExpenseBranch[]
+
+  @@unique([businessId, code])
+  @@index([warehouseId])
+  @@map("retail_locations")
+}
+
+model PosRegister {
+  id         String   @id @default(cuid())
+  businessId String
+  locationId String
+  code       String
+  name       String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business  Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  location  RetailLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  posShifts PosShift[]
+
+  @@unique([businessId, code])
+  @@index([locationId])
+  @@map("pos_registers")
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+model PosShift {
+  id                String      @id @default(cuid())
+  businessId        String
+  number            String
+  registerId        String
+  cashierId         String
+  status            ShiftStatus @default(OPEN)
+  openingFloatMinor Int
+  openedAt          DateTime    @default(now())
+  expectedCashMinor Int?
+  countedCashMinor  Int?
+  differenceMinor   Int?
+  closedAt          DateTime?
+  closedById        String?
+  closeNote         String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  business Business    @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  register PosRegister @relation(fields: [registerId], references: [id], onDelete: Restrict)
+  refunds  Refund[]
+  posSales PosSale[]
+
+  @@unique([businessId, number])
+  @@index([registerId, status])
+  @@map("pos_shifts")
+}
+
+/// Links a POS order to its cashier shift.
+model PosSale {
+  orderId       String   @id
+  shiftId       String
+  tenderedMinor Int
+  changeMinor   Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  order Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  shift PosShift @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([shiftId])
+  @@map("pos_sales")
+}
+
+// ---------------------------------------------------------------------------
+// Wholesale (Gate 9) and distribution (Gate 10)
+// ---------------------------------------------------------------------------
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+model WholesaleAccount {
+  id               String        @id @default(cuid())
+  businessId       String
+  customerId       String        @unique
+  companyName      String
+  priceListId      String?
+  currency         String        @default("BDT") @db.Char(3)
+  creditLimitMinor BigInt        @default(0)
+  paymentTermsDays Int           @default(0)
+  minOrderMinor    BigInt        @default(0)
+  balanceMinor     BigInt        @default(0)
+  status           AccountStatus @default(PENDING)
+  note             String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  business            Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer            Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  priceList           PriceList?          @relation(fields: [priceListId], references: [id], onDelete: Restrict)
+  creditLedgerEntries CreditLedgerEntry[]
+  quotes              Quote[]
+  dealer              Dealer?
+
+  @@index([businessId, status])
+  @@index([priceListId])
+  @@map("wholesale_accounts")
+}
+
+/// Price from minQty units on a price list (SRS §4 PriceRule).
+model PriceRule {
+  id          String   @id @default(cuid())
+  priceListId String
+  variantId   String
+  minQty      Int
+  amountMinor Int
+  updatedAt   DateTime @updatedAt
+
+  priceList PriceList      @relation(fields: [priceListId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([priceListId, variantId, minQty])
+  @@index([variantId])
+  @@map("price_rules")
+}
+
+enum CreditEntryKind {
+  CHARGE
+  PAYMENT
+  ADJUSTMENT
+  RETURN
+}
+
+/// Append-only receivables ledger. balanceAfterMinor is what the account owes after the entry.
+model CreditLedgerEntry {
+  id                String          @id @default(cuid())
+  businessId        String
+  accountId         String
+  kind              CreditEntryKind
+  currency          String          @default("BDT") @db.Char(3)
+  amountMinor       BigInt
+  balanceAfterMinor BigInt
+  orderId           String?
+  method            PaymentMethod?
+  reference         String?
+  note              String?
+  dueOn             DateTime?       @db.Date
+  recordedById      String?
+  idempotencyKey    String          @unique
+  createdAt         DateTime        @default(now())
+
+  business Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  account  WholesaleAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  order    Order?           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, createdAt])
+  @@index([orderId])
+  @@map("credit_ledger_entries")
+}
+
+enum QuoteStatus {
+  REQUESTED
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+model Quote {
+  id            String      @id @default(cuid())
+  businessId    String
+  number        String
+  accountId     String
+  salesRepId    String?
+  status        QuoteStatus @default(DRAFT)
+  validUntil    DateTime?   @db.Date
+  currency      String      @default("BDT") @db.Char(3)
+  subtotalMinor Int         @default(0)
+  taxMinor      Int         @default(0)
+  shippingMinor Int         @default(0)
+  totalMinor    Int         @default(0)
+  note          String?
+  orderId       String?     @unique
+  createdById   String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  business   Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  account    WholesaleAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  salesRep   SalesRep?        @relation(fields: [salesRepId], references: [id], onDelete: SetNull)
+  order      Order?           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  quoteItems QuoteItem[]
+
+  @@unique([businessId, number])
+  @@index([accountId, status])
+  @@index([salesRepId])
+  @@map("quotes")
+}
+
+model QuoteItem {
+  id             String @id @default(cuid())
+  quoteId        String
+  variantId      String
+  quantity       Int
+  unitPriceMinor Int
+  lineTotalMinor Int
+
+  quote   Quote          @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([quoteId, variantId])
+  @@index([variantId])
+  @@map("quote_items")
+}
+
+/// A distribution dealer is a wholesale account with a code, rep and routes.
+model Dealer {
+  id         String        @id @default(cuid())
+  businessId String
+  accountId  String        @unique
+  code       String
+  salesRepId String?
+  status     AccountStatus @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  business     Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  account      WholesaleAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  salesRep     SalesRep?        @relation(fields: [salesRepId], references: [id], onDelete: SetNull)
+  routeDealers RouteDealer[]
+
+  @@unique([businessId, code])
+  @@index([salesRepId])
+  @@map("dealers")
+}
+
+model SalesRep {
+  id                    String   @id @default(cuid())
+  businessId            String
+  userId                String   @unique
+  code                  String
+  commissionBasisPoints Int      @default(0)
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  quotes             Quote[]
+  dealers            Dealer[]
+  distributionRoutes DistributionRoute[]
+  commissionEntries  CommissionEntry[]
+
+  @@unique([businessId, code])
+  @@map("sales_reps")
+}
+
+model DistributionRoute {
+  id         String   @id @default(cuid())
+  businessId String
+  code       String
+  name       String
+  salesRepId String?
+  weekdays   Int[]
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  salesRep     SalesRep?     @relation(fields: [salesRepId], references: [id], onDelete: SetNull)
+  routeDealers RouteDealer[]
+
+  @@unique([businessId, code])
+  @@index([salesRepId])
+  @@map("distribution_routes")
+}
+
+model RouteDealer {
+  routeId   String
+  dealerId  String
+  sortOrder Int    @default(0)
+
+  route  DistributionRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  dealer Dealer            @relation(fields: [dealerId], references: [id], onDelete: Cascade)
+
+  @@id([routeId, dealerId])
+  @@index([dealerId])
+  @@map("route_dealers")
+}
+
+enum CommissionStatus {
+  ACCRUED
+  APPROVED
+  PAID
+  REVERSED
+}
+
+model CommissionEntry {
+  id            String           @id @default(cuid())
+  businessId    String
+  salesRepId    String
+  orderId       String           @unique
+  baseMinor     Int
+  basisPoints   Int
+  amountMinor   Int
+  status        CommissionStatus @default(ACCRUED)
+  approvedById  String?
+  paidAt        DateTime?
+  paidReference String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  salesRep SalesRep @relation(fields: [salesRepId], references: [id], onDelete: Restrict)
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([salesRepId, status])
+  @@map("commission_entries")
+}
+
+// ---------------------------------------------------------------------------
+// General ledger (Gate 10). bigint money; posted entries become immutable by trigger in the migration.
+// ---------------------------------------------------------------------------
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model AccountingAccount {
+  id         String            @id @default(cuid())
+  businessId String
+  code       String
+  name       String
+  type       LedgerAccountType
+  parentId   String?
+  isActive   Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  parent             AccountingAccount?  @relation("AccountTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children           AccountingAccount[] @relation("AccountTree")
+  accountMappings    AccountMapping[]
+  journalLines       JournalLine[]
+  bankStatementLines BankStatementLine[]
+
+  @@unique([businessId, code])
+  @@index([parentId])
+  @@map("accounting_accounts")
+}
+
+/// Configurable posting rules (PRD §12): which account an automatic posting uses.
+model AccountMapping {
+  businessId String
+  key        String
+  accountId  String
+
+  business Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  account  AccountingAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@id([businessId, key])
+  @@index([accountId])
+  @@map("account_mappings")
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSED
+}
+
+model FiscalPeriod {
+  id         String       @id @default(cuid())
+  businessId String
+  name       String
+  startsOn   DateTime     @db.Date
+  endsOn     DateTime     @db.Date
+  status     PeriodStatus @default(OPEN)
+  closedById String?
+  closedAt   DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, startsOn])
+  @@map("fiscal_periods")
+}
+
+enum JournalStatus {
+  DRAFT
+  POSTED
+}
+
+model JournalEntry {
+  id           String        @id @default(cuid())
+  businessId   String
+  number       String
+  entryDate    DateTime      @db.Date
+  memo         String
+  status       JournalStatus @default(DRAFT)
+  sourceType   String?
+  sourceId     String?
+  reversalOfId String?       @unique
+  createdById  String?
+  postedById   String?
+  postedAt     DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  reversalOf   JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy   JournalEntry? @relation("JournalReversal")
+  journalLines JournalLine[]
+
+  @@unique([businessId, number])
+  @@unique([businessId, sourceType, sourceId])
+  @@index([businessId, entryDate])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id          String  @id @default(cuid())
+  entryId     String
+  accountId   String
+  debitMinor  BigInt  @default(0)
+  creditMinor BigInt  @default(0)
+  memo        String?
+
+  entry             JournalEntry       @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account           AccountingAccount  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  bankStatementLine BankStatementLine?
+
+  @@index([entryId])
+  @@index([accountId])
+  @@map("journal_lines")
+}
+
+/// Bank reconciliation (PRD §13).
+model BankStatementLine {
+  id            String    @id @default(cuid())
+  businessId    String
+  accountId     String
+  lineDate      DateTime  @db.Date
+  description   String
+  reference     String?
+  amountMinor   BigInt
+  importKey     String
+  journalLineId String?   @unique
+  matchedById   String?
+  matchedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  business    Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  account     AccountingAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  journalLine JournalLine?      @relation(fields: [journalLineId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, importKey])
+  @@index([accountId, lineDate])
+  @@map("bank_statement_lines")
+}
+
+// ---------------------------------------------------------------------------
+// HR (Gate 10): profiles, team, attendance, leave. No payroll.
+// ---------------------------------------------------------------------------
+
+model Department {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business  Business   @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  employees Employee[]
+
+  @@unique([businessId, name])
+  @@map("departments")
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Employee {
+  id           String         @id @default(cuid())
+  businessId   String
+  code         String
+  userId       String?        @unique
+  name         String
+  phoneE164    String?
+  email        String?
+  departmentId String?
+  designation  String?
+  joinedOn     DateTime?      @db.Date
+  leftOn       DateTime?      @db.Date
+  status       EmployeeStatus @default(ACTIVE)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  user             User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  department       Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  attendances      Attendance[]
+  leaveRequests    LeaveRequest[]
+  leaveAdjustments LeaveAdjustment[]
+
+  @@unique([businessId, code])
+  @@index([departmentId])
+  @@map("employees")
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  LEAVE
+  HOLIDAY
+}
+
+model Attendance {
+  id           String           @id @default(cuid())
+  businessId   String
+  employeeId   String
+  day          DateTime         @db.Date
+  status       AttendanceStatus
+  checkIn      DateTime?
+  checkOut     DateTime?
+  note         String?
+  recordedById String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, day])
+  @@index([businessId, day])
+  @@map("attendance")
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Leave types are free text until an HR policy is signed off.
+model LeaveRequest {
+  id           String      @id @default(cuid())
+  businessId   String
+  employeeId   String
+  leaveType    String
+  startsOn     DateTime    @db.Date
+  endsOn       DateTime    @db.Date
+  reason       String?
+  status       LeaveStatus @default(PENDING)
+  decidedById  String?
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([businessId, status])
+  @@index([employeeId])
+  @@map("leave_requests")
+}
+
+// ---------------------------------------------------------------------------
+// Production (Gate 10)
+// ---------------------------------------------------------------------------
+
+enum BomStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
+model Bom {
+  id          String    @id @default(cuid())
+  businessId  String
+  variantId   String
+  name        String
+  version     Int       @default(1)
+  outputQty   Int       @default(1)
+  status      BomStatus @default(DRAFT)
+  note        String?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  variant    ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  bomItems   BomItem[]
+  workOrders WorkOrder[]
+
+  @@unique([variantId, version])
+  @@map("boms")
+}
+
+model BomItem {
+  id        String @id @default(cuid())
+  bomId     String
+  variantId String
+  quantity  Int
+
+  bom     Bom            @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([bomId, variantId])
+  @@index([variantId])
+  @@map("bom_items")
+}
+
+enum WorkOrderStatus {
+  DRAFT
+  RELEASED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum QualityStatus {
+  PENDING
+  PASSED
+  FAILED
+}
+
+model WorkOrder {
+  id                String          @id @default(cuid())
+  businessId        String
+  number            String
+  bomId             String
+  warehouseId       String
+  plannedQty        Int
+  producedQty       Int             @default(0)
+  rejectedQty       Int             @default(0)
+  status            WorkOrderStatus @default(DRAFT)
+  qualityStatus     QualityStatus   @default(PENDING)
+  materialCostMinor BigInt          @default(0)
+  otherCostMinor    BigInt          @default(0)
+  startedAt         DateTime?
+  completedAt       DateTime?
+  note              String?
+  createdById       String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  bom                Bom                 @relation(fields: [bomId], references: [id], onDelete: Restrict)
+  warehouse          Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  workOrderMaterials WorkOrderMaterial[]
+
+  @@unique([businessId, number])
+  @@index([businessId, status])
+  @@index([bomId])
+  @@index([warehouseId])
+  @@map("work_orders")
+}
+
+model WorkOrderMaterial {
+  id            String @id @default(cuid())
+  workOrderId   String
+  variantId     String
+  plannedQty    Int
+  consumedQty   Int    @default(0)
+  unitCostMinor Int?
+
+  workOrder WorkOrder      @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([workOrderId, variantId])
+  @@index([variantId])
+  @@map("work_order_materials")
+}
+
+// ---------------------------------------------------------------------------
+// Import/export and LC document tracking (Gate 10). Not bank or customs certification.
+// ---------------------------------------------------------------------------
+
+enum TradeDirection {
+  IMPORT
+  EXPORT
+}
+
+enum TradeStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model ImportExportShipment {
+  id              String         @id @default(cuid())
+  businessId      String
+  number          String
+  direction       TradeDirection
+  status          TradeStatus    @default(DRAFT)
+  supplierId      String?
+  purchaseOrderId String?
+  counterparty    String?
+  expectedOn      DateTime?      @db.Date
+  currency        String         @default("USD") @db.Char(3)
+  goodsValueMinor BigInt         @default(0)
+  fxRate          Decimal?       @db.Decimal(18, 6)
+  landedAppliedAt DateTime?
+  note            String?
+  createdById     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  business             Business              @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  supplier             Supplier?             @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchaseOrder        PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  lcDocumentReferences LcDocumentReference[]
+  tradeDocuments       TradeDocument[]
+  landedCostItems      LandedCostItem[]
+
+  @@unique([businessId, number])
+  @@index([businessId, status])
+  @@index([supplierId])
+  @@index([purchaseOrderId])
+  @@map("import_export_shipments")
+}
+
+enum LcStatus {
+  REQUESTED
+  OPENED
+  CLOSED
+  CANCELLED
+}
+
+model LcDocumentReference {
+  id          String    @id @default(cuid())
+  businessId  String
+  shipmentId  String?
+  lcNumber    String
+  bankName    String
+  currency    String    @default("USD") @db.Char(3)
+  amountMinor BigInt
+  issuedOn    DateTime? @db.Date
+  expiresOn   DateTime? @db.Date
+  status      LcStatus  @default(REQUESTED)
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  business Business              @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  shipment ImportExportShipment? @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+
+  @@unique([businessId, lcNumber])
+  @@index([shipmentId])
+  @@map("lc_document_references")
+}
+
+enum TradeDocumentStatus {
+  PENDING
+  RECEIVED
+  VERIFIED
+  REJECTED
+}
+
+model TradeDocument {
+  id           String              @id @default(cuid())
+  businessId   String
+  shipmentId   String
+  kind         String
+  reference    String?
+  status       TradeDocumentStatus @default(PENDING)
+  documentDate DateTime?           @db.Date
+  note         String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  business Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  shipment ImportExportShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId])
+  @@map("trade_documents")
+}
+
+model LandedCostItem {
+  id           String   @id @default(cuid())
+  businessId   String
+  shipmentId   String
+  kind         String
+  currency     String   @default("BDT") @db.Char(3)
+  amountMinor  BigInt
+  note         String?
+  recordedById String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  business Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  shipment ImportExportShipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+
+  @@index([shipmentId])
+  @@map("landed_cost_items")
+}
+
+// ---------------------------------------------------------------------------
+// Approvals (Gate 10): chain, request history, delegation (PRD §14)
+// ---------------------------------------------------------------------------
+
+model ApprovalChain {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  approvalSteps    ApprovalStep[]
+  approvalRequests ApprovalRequest[]
+
+  @@unique([businessId, name])
+  @@map("approval_chains")
+}
+
+model ApprovalStep {
+  id       String  @id @default(cuid())
+  chainId  String
+  position Int
+  roleId   String?
+  userId   String?
+
+  chain ApprovalChain @relation(fields: [chainId], references: [id], onDelete: Cascade)
+  role  Role?         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  user  User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([chainId, position])
+  @@index([roleId])
+  @@index([userId])
+  @@map("approval_steps")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model ApprovalRequest {
+  id              String         @id @default(cuid())
+  businessId      String
+  number          String
+  chainId         String
+  title           String
+  detail          String?
+  entityType      String?
+  entityId        String?
+  status          ApprovalStatus @default(PENDING)
+  currentPosition Int            @default(1)
+  requestedById   String
+  closedAt        DateTime?
+  /// When the approved action was carried out on the referenced record, or why it could not be.
+  appliedAt       DateTime?
+  applyError      String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  business          Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  chain             ApprovalChain      @relation(fields: [chainId], references: [id], onDelete: Restrict)
+  approvalDecisions ApprovalDecision[]
+
+  @@unique([businessId, number])
+  @@index([businessId, status, createdAt])
+  @@index([chainId])
+  @@map("approval_requests")
+}
+
+/// Append-only decision history.
+model ApprovalDecision {
+  id           String   @id @default(cuid())
+  businessId   String
+  requestId    String
+  position     Int
+  approved     Boolean
+  note         String?
+  decidedById  String
+  onBehalfOfId String?
+  createdAt    DateTime @default(now())
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  request  ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, position])
+  @@map("approval_decisions")
+}
+
+model ApprovalDelegation {
+  id         String    @id @default(cuid())
+  businessId String
+  fromUserId String
+  toUserId   String
+  startsOn   DateTime  @db.Date
+  endsOn     DateTime  @db.Date
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  fromUser User     @relation("DelegationFrom", fields: [fromUserId], references: [id], onDelete: Restrict)
+  toUser   User     @relation("DelegationTo", fields: [toUserId], references: [id], onDelete: Restrict)
+
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@map("approval_delegations")
+}
+
+/// Market and return restrictions for every product of a category and its sub-categories (SRS §3).
+model CategoryRestriction {
+  categoryId       String   @id
+  blockedDistricts String[]
+  nonReturnable    Boolean  @default(false)
+  complianceTags   String[]
+  note             String?
+  updatedAt        DateTime @updatedAt
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@map("category_restrictions")
+}
+
+/// Delivery target per courier, set by the business (PRD §9 SLA metrics). No row = no target.
+model CourierSlaTarget {
+  providerId  String   @id
+  targetDays  Int
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  provider CourierProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@map("courier_sla_targets")
+}
+
+// ---------------------------------------------------------------------------
+// Teams, owner policies and the records they need (2026-11-30)
+// ---------------------------------------------------------------------------
+
+/// A row limits this staff member to records assigned to people in their teams and to themselves (SRS §5).
+model StaffTeamScope {
+  staffId   String   @id
+  createdAt DateTime @default(now())
+
+  staff StaffMember @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@map("staff_team_scopes")
+}
+
+/// Branch (retail location) an expense was for; no row = the business as a whole. Owned by its expense. The
+/// service checks, in the same transaction, that the location belongs to the expense's business.
+model ExpenseBranch {
+  expenseId  String @id
+  locationId String
+
+  expense  Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  location RetailLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  @@index([locationId])
+  @@map("expense_branches")
+}
+
+/// Staff who may see each other's assigned records.
+model StaffTeam {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  members  StaffTeamMember[]
+
+  @@unique([businessId, name])
+  @@map("staff_teams")
+}
+
+/// The service checks that team and staff member belong to the same business.
+model StaffTeamMember {
+  teamId    String
+  staffId   String
+  createdAt DateTime @default(now())
+
+  team  StaffTeam   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  staff StaffMember @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, staffId])
+  @@index([staffId])
+  @@map("staff_team_members")
+}
+
+/// One owner-configured policy: purchase VAT, payroll, leave, or one automatic ledger posting. `config` is
+/// validated by the policies module. Ledger accounts are not kept here but in AccountMapping (foreign keys).
+model BusinessPolicy {
+  id            String    @id @default(cuid())
+  businessId    String
+  key           String
+  config        Json
+  enabled       Boolean   @default(false)
+  effectiveFrom DateTime? @db.Date
+  version       Int       @default(1)
+  validatedAt   DateTime?
+  validatedById String?
+  activatedAt   DateTime?
+  activatedById String?
+  updatedById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, key])
+  @@map("business_policies")
+}
+
+/// The purchase VAT rule an order was created under, so a later change never alters it. Owned by its order.
+model PurchaseOrderVat {
+  purchaseOrderId     String   @id
+  treatment           String
+  rateBasisPoints     Int
+  recoveryBasisPoints Int
+  rounding            String
+  policyVersion       Int
+  createdAt           DateTime @default(now())
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_vat")
+}
+
+/// Goods without VAT, their VAT and its recoverable part, of one receipt. Owned by its receipt.
+model GoodsReceiptVat {
+  receiptId        String @id
+  netMinor         BigInt
+  vatMinor         BigInt
+  recoverableMinor BigInt
+
+  receipt GoodsReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+
+  @@map("goods_receipt_vat")
+}
+
+/// VAT shown on a supplier's bill (inside its amount). Owned by its bill.
+model SupplierBillVat {
+  billId   String @id
+  vatMinor BigInt
+
+  bill SupplierBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  @@map("supplier_bill_vat")
+}
+
+/// A correction of an employee's leave balance. Append-only.
+model LeaveAdjustment {
+  id             String   @id @default(cuid())
+  businessId     String
+  employeeId     String
+  leaveKind      String
+  /// Hundredths of a day; negative takes away.
+  daysHundredths Int
+  reason         String
+  effectiveOn    DateTime @db.Date
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, effectiveOn])
+  @@map("leave_adjustments")
 }

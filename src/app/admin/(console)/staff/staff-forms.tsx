@@ -110,10 +110,10 @@ export function StaffRoleForm({ staffId, staffName, roleId, roles }: { staffId: 
           </option>
         ))}
       </Select>
-      <SubmitButton size="sm" variant="outline">
+      <SubmitButton size="sm" variant="outline" pendingLabel="Saving…">
         Save
       </SubmitButton>
-      {state && !state.ok ? <p className="w-full text-xs text-danger">{state.error}</p> : null}
+      {state ? <p role="status" className={state.ok ? "w-full text-xs text-success" : "w-full text-xs text-danger"}>{state.ok ? state.message : state.error}</p> : null}
     </form>
   );
 }

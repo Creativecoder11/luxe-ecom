@@ -27,7 +27,9 @@ export default defineConfig({
           // Remote test databases (e.g. a Supabase project in another region) add ~250 ms per query;
           // a reset + seed is hundreds of sequential queries.
           testTimeout: 120_000,
-          hookTimeout: 120_000,
+          // Setup hooks (reset + business + catalog seed) are hundreds of sequential queries; on the remote
+          // test project they exceed 120 s. Individual tests keep the 120 s limit above.
+          hookTimeout: 600_000,
         },
       },
     ],

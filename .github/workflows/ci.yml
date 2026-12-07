@@ -1,0 +1,115 @@
+# Checks only. This workflow never deploys and never sees a real database or secret:
+# the integration job uses a throwaway service container whose database name ends in _test.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, lint, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Placeholders: `prisma generate` and typegen read the configuration but never connect.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ucp_ci
+      AUTH_SECRET: ci-only-placeholder-not-a-secret-0000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ucp_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ucp_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Never created and never connected to: tests/support/test-db-guard.ts requires a DATABASE_URL that
+      # differs from the test database before it lets the suite truncate anything.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ucp_ci
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/ucp_ci_test
+      AUTH_SECRET: ci-only-placeholder-not-a-secret-0000000
+      APP_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm test:integration
+
+  # MVP 13: production build and browser tests. Playwright's web server migrates and seeds the throwaway
+  # *_e2e database, then runs `pnpm build` and `pnpm start` (playwright.config.ts).
+  e2e:
+    name: Production build and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ucp_ci_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ucp_ci_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Never created and never connected to: it only has to differ from the E2E database (test-db-guard.ts).
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ucp_ci
+      E2E_DATABASE_URL: postgresql://ci:ci@localhost:5432/ucp_ci_e2e
+      AUTH_SECRET: ci-only-placeholder-not-a-secret-0000000
+      SEED_OWNER_EMAIL: owner@example.test
+      SEED_OWNER_PASSWORD: ci-only-owner-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:generate
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      # Chromium desktop and mobile, Firefox, WebKit desktop and mobile, and a 360 px viewport (PRD §17, MVP 14).
+      - run: pnpm test:e2e
+        env:
+          E2E_BROWSERS: all

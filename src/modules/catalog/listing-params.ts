@@ -4,6 +4,7 @@
  */
 import { parseMajorToMinor } from "@/lib/money";
 import type { ListingFilters, ListingSort } from "./storefront";
+import { normalizeTag } from "./tags";
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -35,6 +36,7 @@ export function parseListingParams(params: Params): Omit<ListingFilters, "catego
   return {
     q: all(params.q)[0]?.slice(0, 100),
     brandSlugs: all(params.brand).filter((b) => TOKEN.test(b)),
+    tags: all(params.tag).map(normalizeTag).filter((t): t is string => t !== null),
     minPriceMinor: price(params.min),
     maxPriceMinor: price(params.max),
     attributes,
@@ -48,6 +50,7 @@ export function listingQuery(filters: Omit<ListingFilters, "categorySlug">, over
   const sp = new URLSearchParams();
   if (filters.q) sp.set("q", filters.q);
   for (const b of filters.brandSlugs ?? []) sp.append("brand", b);
+  for (const t of filters.tags ?? []) sp.append("tag", t);
   if (filters.minPriceMinor !== undefined) sp.set("min", String(filters.minPriceMinor / 100));
   if (filters.maxPriceMinor !== undefined) sp.set("max", String(filters.maxPriceMinor / 100));
   for (const [code, values] of Object.entries(filters.attributes ?? {})) for (const v of values) sp.append(`attr_${code}`, v);

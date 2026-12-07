@@ -6,7 +6,7 @@
 
 export type CsvValue = string | number | boolean | Date | null | undefined;
 
-const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+const FORMULA_TRIGGER = /^[=+\-@\t\r\n]/;
 
 export function escapeCsvCell(value: CsvValue): string {
   if (value === null || value === undefined) return "";

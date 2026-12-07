@@ -13,8 +13,9 @@ import { formatDate } from "@/lib/format";
 import { mediaUrl } from "@/lib/media";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils/cn";
-import { listAdminProducts, type AdminProductFilters } from "@/modules/catalog/admin-queries";
+import { listAdminProducts, listProductTags, type AdminProductFilters } from "@/modules/catalog/admin-queries";
 import { listCategoryTree } from "@/modules/catalog/category.service";
+import { tagLabel } from "@/modules/catalog/tags";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
 import { BulkProductsForm } from "./bulk-form";
@@ -43,16 +44,18 @@ async function Products({ searchParams }: Pick<PageProps<"/admin/catalog/product
     q: first(sp.q),
     status: status === "ACTIVE" || status === "DRAFT" || status === "ARCHIVED" ? status : undefined,
     categoryId: first(sp.category),
+    tag: first(sp.tag),
     page: Number(first(sp.page) ?? 1) || 1,
   };
-  const [result, categories] = await Promise.all([listAdminProducts(actor, filters), listCategoryTree(actor)]);
+  const [result, categories, tags] = await Promise.all([listAdminProducts(actor, filters), listCategoryTree(actor), listProductTags(actor)]);
+  const filtered = Boolean(filters.q || filters.categoryId || filters.tag);
   const bulkActions = [
     ...(can(actor, "catalog.publish") ? [{ value: "publish", label: "Publish" }, { value: "unpublish", label: "Unpublish" }] : []),
     ...(can(actor, "catalog.archive") ? [{ value: "archive", label: "Archive" }] : []),
   ];
   const query = (overrides: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const merged = { q: filters.q, status: filters.status, category: filters.categoryId, ...overrides };
+    const merged = { q: filters.q, status: filters.status, category: filters.categoryId, tag: filters.tag, ...overrides };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     const s = p.toString();
     return `/admin/catalog/products${s ? `?${s}` : ""}`;
@@ -105,13 +108,23 @@ async function Products({ searchParams }: Pick<PageProps<"/admin/catalog/product
           <option value="">All categories</option>
           {categories.map((c) => <option key={c.id} value={c.id}>{"  ".repeat(c.depth)}{c.name}</option>)}
         </Select>
+        {tags.length || filters.tag ? (
+          <>
+            <label htmlFor="product-tag" className="sr-only">Tag</label>
+            <Select id="product-tag" name="tag" defaultValue={filters.tag ?? ""} className="sm:w-48">
+              <option value="">All tags</option>
+              {filters.tag && !tags.some((t) => t.tag === filters.tag) ? <option value={filters.tag}>{tagLabel(filters.tag)}</option> : null}
+              {tags.map((t) => <option key={t.tag} value={t.tag}>{tagLabel(t.tag)} ({t.count})</option>)}
+            </Select>
+          </>
+        ) : null}
         <button type="submit" className={buttonVariants({ variant: "outline" })}>Filter</button>
       </form>
 
       {result.rows.length === 0 ? (
         <EmptyState
-          title={filters.q || filters.categoryId ? "No products match" : "No products yet"}
-          description={filters.q || filters.categoryId ? "Try a different search or category." : "Create your first product, or import a CSV."}
+          title={filtered ? "No products match" : "No products yet"}
+          description={filtered ? "Try a different search, category or tag." : "Create your first product, or import a CSV."}
           action={can(actor, "catalog.create") ? <Link href="/admin/catalog/products/new" className={buttonVariants()}>Add product</Link> : undefined}
         />
       ) : (

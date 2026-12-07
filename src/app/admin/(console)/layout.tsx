@@ -2,13 +2,14 @@ import { MailWarning } from "lucide-react";
 import { Suspense } from "react";
 import { AdminChrome, type QuickAction } from "@/components/admin/admin-chrome";
 import { Skeleton } from "@/components/ui/display";
-import { adminModules } from "@/config/modules";
 import { env } from "@/lib/env";
+import { staffNavigation } from "@/modules/home/navigation";
 import { can, type StaffActor } from "@/modules/identity/actor";
-import { isPermission, type Permission } from "@/modules/identity/permissions";
+import type { Permission } from "@/modules/identity/permissions";
 import { requireStaff } from "@/modules/identity/session";
 
 const QUICK_ACTIONS: (QuickAction & { permission: Permission })[] = [
+  { label: "Order", href: "/admin/orders/new", permission: "orders.create" },
   { label: "Product", href: "/admin/catalog/products/new", permission: "catalog.create" },
   { label: "Purchase order", href: "/admin/purchasing/new", permission: "purchasing.manage" },
   { label: "Coupon", href: "/admin/marketing/coupons", permission: "campaigns.manage" },
@@ -22,7 +23,7 @@ function EmailNotice() {
       <MailWarning className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span>
         Email sending is not configured, so order confirmations and password-reset emails are not delivered.{" "}
-        <strong className="font-semibold">An email provider is connected in Gate 6.</strong>
+        <strong className="font-semibold">Connect an email provider in Settings → Integrations.</strong>
       </span>
     </p>
   );
@@ -30,11 +31,11 @@ function EmailNotice() {
 
 async function AuthenticatedConsole({ children }: { children: React.ReactNode }) {
   const actor: StaffActor = await requireStaff();
-  const visibleModules = adminModules.filter((m) => isPermission(m.permission) && can(actor, m.permission)).map((m) => m.key);
+  const navigation = (await staffNavigation(actor)).map((i) => ({ key: i.module.key, href: i.href, label: i.label }));
   const quickActions = QUICK_ACTIONS.filter((a) => can(actor, a.permission)).map(({ label, href }) => ({ label, href }));
   const notice = env().EMAIL_PROVIDER === "none" && can(actor, "settings.view") ? <EmailNotice /> : null;
   return (
-    <AdminChrome visibleModules={visibleModules} user={{ name: actor.name, email: actor.email, roleName: actor.roleName }} quickActions={quickActions} notice={notice}>
+    <AdminChrome navigation={navigation} user={{ name: actor.name, email: actor.email, roleName: actor.roleName }} quickActions={quickActions} notice={notice}>
       {children}
     </AdminChrome>
   );

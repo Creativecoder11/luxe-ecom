@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/display";
 import { FormAlert } from "@/components/ui/form-alert";
 import { Field, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { SubmitButton } from "@/components/ui/submit-button";
-import { createPurchaseOrderAction, purchaseOrderAction } from "./actions";
+import { createPurchaseOrderAction, purchaseOrderAction, updatePurchaseOrderAction } from "./actions";
 
 interface VariantOption {
   id: string;
@@ -16,18 +16,31 @@ interface VariantOption {
   cost: string;
 }
 
-export function NewPurchaseOrderForm({ suppliers, variants }: { suppliers: { id: string; name: string }[]; variants: VariantOption[] }) {
-  const [state, formAction] = useActionState(createPurchaseOrderAction, null);
+export interface DraftValue {
+  id: string;
+  version: string;
+  supplierId: string;
+  warehouseId: string;
+  expectedAt: string;
+  notes: string;
+  items: { variantId: string; quantity: string; unitCost: string }[];
+}
+
+/** New purchase order, or a draft that is being changed. */
+export function PurchaseOrderForm({ suppliers, variants, warehouses, draft }: { suppliers: { id: string; name: string }[]; variants: VariantOption[]; warehouses: { id: string; name: string }[]; draft?: DraftValue }) {
+  const [state, formAction] = useActionState(draft ? updatePurchaseOrderAction : createPurchaseOrderAction, null);
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
-  const [supplierId, setSupplierId] = useState("");
-  const [expectedAt, setExpectedAt] = useState("");
-  const [notes, setNotes] = useState("");
-  const [items, setItems] = useState([{ variantId: "", quantity: "1", unitCost: "" }]);
+  const [supplierId, setSupplierId] = useState(draft?.supplierId ?? "");
+  const [warehouseId, setWarehouseId] = useState(draft?.warehouseId ?? warehouses[0]?.id ?? "");
+  const [expectedAt, setExpectedAt] = useState(draft?.expectedAt ?? "");
+  const [notes, setNotes] = useState(draft?.notes ?? "");
+  const [items, setItems] = useState(draft?.items ?? [{ variantId: "", quantity: "1", unitCost: "" }]);
   const update = (i: number, patch: Partial<(typeof items)[number]>) => setItems((list) => list.map((item, j) => (j === i ? { ...item, ...patch } : item)));
 
   return (
     <form action={formAction} className="space-y-6" noValidate>
-      <input type="hidden" name="payload" value={JSON.stringify({ supplierId, expectedAt, notes, items: items.filter((i) => i.variantId) })} />
+      {draft ? <input type="hidden" name="purchaseOrderId" value={draft.id} /> : null}
+      <input type="hidden" name="payload" value={JSON.stringify({ supplierId, warehouseId, expectedAt, notes, version: draft?.version, items: items.filter((i) => i.variantId) })} />
       <FormAlert state={state} />
       <Card className="grid gap-4 p-5 sm:grid-cols-2">
         <Field id="po-supplier" label="Supplier" error={errors.supplierId} required>
@@ -41,6 +54,15 @@ export function NewPurchaseOrderForm({ suppliers, variants }: { suppliers: { id:
         <Field id="po-expected" label="Expected delivery" error={errors.expectedAt}>
           {(aria) => <Input {...aria} type="date" value={expectedAt} onChange={(e) => setExpectedAt(e.target.value)} />}
         </Field>
+        {warehouses.length > 1 ? (
+          <Field id="po-warehouse" label="Receive into" error={errors.warehouseId} required>
+            {(aria) => (
+              <Select {...aria} value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+                {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </Select>
+            )}
+          </Field>
+        ) : null}
         <Field id="po-notes" label="Notes" className="sm:col-span-2">
           {(aria) => <Textarea {...aria} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />}
         </Field>
@@ -69,7 +91,7 @@ export function NewPurchaseOrderForm({ suppliers, variants }: { suppliers: { id:
         ))}
         <Button variant="outline" size="sm" onClick={() => setItems((l) => [...l, { variantId: "", quantity: "1", unitCost: "" }])}><Plus /> Add item</Button>
       </Card>
-      <SubmitButton pendingLabel="Saving…">Save draft purchase order</SubmitButton>
+      <SubmitButton pendingLabel="Saving…">{draft ? "Save changes" : "Save draft purchase order"}</SubmitButton>
     </form>
   );
 }
@@ -80,17 +102,17 @@ export function PurchaseOrderActions({ id, canPlace, canCancel }: { id: string; 
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
         {canPlace ? (
-          <form action={formAction}>
+          <form action={formAction} onSubmit={(e) => { if (!window.confirm("Place this order with the supplier? It can no longer go back to draft.")) e.preventDefault(); }}>
             <input type="hidden" name="purchaseOrderId" value={id} />
             <input type="hidden" name="op" value="place" />
-            <SubmitButton size="sm">Place order with supplier</SubmitButton>
+            <SubmitButton size="sm" pendingLabel="Placing…">Place order with supplier</SubmitButton>
           </form>
         ) : null}
         {canCancel ? (
           <form action={formAction} onSubmit={(e) => { if (!window.confirm("Cancel this purchase order?")) e.preventDefault(); }}>
             <input type="hidden" name="purchaseOrderId" value={id} />
             <input type="hidden" name="op" value="cancel" />
-            <SubmitButton size="sm" variant="ghost" className="text-danger">Cancel</SubmitButton>
+            <SubmitButton size="sm" variant="ghost" className="text-danger" pendingLabel="Cancelling…">Cancel purchase order</SubmitButton>
           </form>
         ) : null}
       </div>
@@ -103,13 +125,14 @@ export function ReceiveForm({ id, items }: { id: string; items: { id: string; la
   const [state, formAction] = useActionState(purchaseOrderAction, null);
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   return (
-    <form action={formAction} className="space-y-3">
+    <form action={formAction} className="space-y-3" onSubmit={(e) => { if (!window.confirm("Receive these quantities? Stock and average cost change at once.")) e.preventDefault(); }}>
       <FormAlert state={state} />
       <input type="hidden" name="purchaseOrderId" value={id} />
       <input type="hidden" name="op" value="receive" />
       {items.map((item) => (
         <div key={item.id} className="flex items-end gap-3">
           <input type="hidden" name="itemId" value={item.id} />
+          <input type="hidden" name="seenRemaining" value={item.remaining} />
           <Field id={`rcv-${item.id}`} label={`${item.label} (${item.remaining} left)`} error={errors[`lines.${item.id}`]} className="flex-1">
             {(aria) => <Input {...aria} name="quantity" inputMode="numeric" defaultValue={String(item.remaining)} className="h-9 w-28" />}
           </Field>

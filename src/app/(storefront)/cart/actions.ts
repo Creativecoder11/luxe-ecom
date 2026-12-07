@@ -3,6 +3,9 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { runAction, type ActionResult } from "@/lib/actions";
+import { db } from "@/lib/db/client";
+import { getRequestMeta } from "@/lib/request";
+import { consumeRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { getBusinessId } from "@/modules/business/context";
 import { readCartToken, writeCartToken } from "@/modules/cart/cart-cookie";
 import { applyCartCoupon, getOrCreateCart, removeCartCoupon, setCartQuantity } from "@/modules/cart/cart.service";
@@ -67,6 +70,7 @@ export async function updateCartLineAction(_prev: ActionResult | null, form: For
 export async function applyCouponAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const result = await runAction(
     async () => {
+      await consumeRateLimit(db, RATE_LIMITS.couponByIp, (await getRequestMeta()).ip);
       const { businessId, cart } = await currentCart();
       await applyCartCoupon(businessId, cart.id, String(form.get("code") ?? ""));
     },

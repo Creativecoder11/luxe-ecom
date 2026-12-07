@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { formToObject, keepValues, runAction, type ActionResult } from "@/lib/actions";
 import { ValidationError } from "@/lib/errors";
 import { requireStaff } from "@/modules/identity/session";
-import { cancelPurchaseOrder, createPurchaseOrder, placePurchaseOrder, receivePurchaseOrder, saveSupplier } from "@/modules/purchasing/purchasing.service";
+import { cancelPurchaseOrder, createPurchaseOrder, placePurchaseOrder, receivePurchaseOrder, saveSupplier, updatePurchaseOrder } from "@/modules/purchasing/purchasing.service";
 
 export async function saveSupplierAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const actor = await requireStaff();
@@ -26,6 +26,18 @@ export async function createPurchaseOrderAction(_prev: ActionResult | null, form
   redirect(`/admin/purchasing/${result.data!.id}?created=1`);
 }
 
+export async function updatePurchaseOrderAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const id = String(form.get("purchaseOrderId") ?? "");
+  const result = await runAction(async () => {
+    const raw = form.get("payload");
+    if (typeof raw !== "string") throw new ValidationError("The form data was incomplete.");
+    return updatePurchaseOrder(actor, id, JSON.parse(raw));
+  });
+  if (!result.ok) return result;
+  redirect(`/admin/purchasing/${id}`);
+}
+
 export async function purchaseOrderAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
   const actor = await requireStaff();
   const id = String(form.get("purchaseOrderId") ?? "");
@@ -34,7 +46,7 @@ export async function purchaseOrderAction(_prev: ActionResult | null, form: Form
     if (op === "place") return void (await placePurchaseOrder(actor, id));
     if (op === "cancel") return void (await cancelPurchaseOrder(actor, id, String(form.get("reason") ?? "")));
     if (op === "receive") {
-      const lines = form.getAll("itemId").map((itemId, i) => ({ itemId: String(itemId), quantity: form.getAll("quantity")[i] ?? "0" }));
+      const lines = form.getAll("itemId").map((itemId, i) => ({ itemId: String(itemId), quantity: form.getAll("quantity")[i] ?? "0", seenRemaining: form.getAll("seenRemaining")[i] }));
       return void (await receivePurchaseOrder(actor, id, { lines, notes: form.get("notes") ?? "" }));
     }
     throw new ValidationError("Unknown action.");

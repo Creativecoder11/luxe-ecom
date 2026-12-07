@@ -2,6 +2,7 @@ import "server-only";
 import { APIError } from "better-auth/api";
 import { headers } from "next/headers";
 import { unstable_rethrow } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/lib/db/client";
@@ -75,7 +76,8 @@ export const resetPasswordSchema = z
 async function limitSignIn(email: string) {
   const { ip } = await getRequestMeta();
   await consumeRateLimit(db, RATE_LIMITS.loginByIp, ip);
-  await consumeRateLimit(db, RATE_LIMITS.loginByEmail, email);
+  await consumeRateLimit(db, RATE_LIMITS.loginByEmail, `${ip}|${email}`);
+  await consumeRateLimit(db, RATE_LIMITS.loginByEmailTotal, email);
 }
 
 async function signInWithPassword(email: string, pw: string): Promise<string> {
@@ -149,12 +151,15 @@ export async function requestPasswordReset(raw: unknown) {
   const { ip } = await getRequestMeta();
   await consumeRateLimit(db, RATE_LIMITS.passwordResetByIp, ip);
   await consumeRateLimit(db, RATE_LIMITS.passwordResetByEmail, email);
-  try {
-    await auth.api.requestPasswordReset({ body: { email, redirectTo: "/reset-password" }, headers: await headers() });
-  } catch (error) {
-    unstable_rethrow(error);
-    logger.warn({ err: error }, "password reset request failed");
-  }
+  const requestHeaders = new Headers(await headers());
+  // After the response, so the time it takes does not tell whether the account exists.
+  after(async () => {
+    try {
+      await auth.api.requestPasswordReset({ body: { email, redirectTo: "/reset-password" }, headers: requestHeaders });
+    } catch (error) {
+      logger.warn({ err: error }, "password reset request failed");
+    }
+  });
 }
 
 export async function resetPassword(raw: unknown) {
@@ -170,6 +175,7 @@ export async function resetPassword(raw: unknown) {
 /** Changes the signed-in user's password, revokes their other sessions and clears a forced-change flag. */
 export async function changeOwnPassword(userId: string, raw: unknown) {
   const input = changePasswordSchema.parse(raw);
+  await consumeRateLimit(db, RATE_LIMITS.passwordChangeByUser, userId);
   try {
     await auth.api.changePassword({
       body: { currentPassword: input.currentPassword, newPassword: input.newPassword, revokeOtherSessions: true },

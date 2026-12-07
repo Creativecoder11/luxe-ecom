@@ -20,10 +20,16 @@ export const getSession = cache(async () => {
   }
 });
 
-export const getStaffActor = cache(async (): Promise<StaffActor | null> => {
+const signedInStaff = cache(async (): Promise<StaffActor | null> => {
   const session = await getSession();
   if (!session || session.user.kind !== "STAFF") return null;
   return loadStaffActor(db, session.user.id);
+});
+
+/** For route handlers. Null with a temporary password too: it has to be changed before anything else. */
+export const getStaffActor = cache(async (): Promise<StaffActor | null> => {
+  const session = await getSession();
+  return session?.user.mustChangePassword ? null : signedInStaff();
 });
 
 /**
@@ -32,7 +38,7 @@ export const getStaffActor = cache(async (): Promise<StaffActor | null> => {
  */
 export async function requireStaff(options: { allowPasswordChange?: boolean } = {}): Promise<StaffActor> {
   const session = await getSession();
-  const actor = await getStaffActor();
+  const actor = await signedInStaff();
   if (!session || !actor) redirect("/admin/login");
   if (session.user.mustChangePassword && !options.allowPasswordChange) redirect("/admin/change-password");
   return actor;

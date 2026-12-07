@@ -29,11 +29,22 @@ export default defineConfig({
     { name: "setup", testMatch: /.*\.setup\.ts/ },
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"] },
     { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, dependencies: ["setup"] },
+    // PRD §17 cross-browser and MVP 14 (360 px). Opt-in: E2E_BROWSERS=all (CI sets it). First run:
+    // `pnpm exec playwright install firefox webkit`.
+    ...(process.env.E2E_BROWSERS === "all"
+      ? [
+          { name: "desktop-firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"] },
+          { name: "desktop-webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"] },
+          { name: "mobile-webkit", use: { ...devices["iPhone 13"] }, dependencies: ["setup"] },
+          { name: "narrow-360", use: { ...devices["Galaxy S9+"], viewport: { width: 360, height: 740 } }, dependencies: ["setup"] },
+        ]
+      : []),
   ],
   webServer: {
     command: `pnpm exec tsx scripts/prepare-e2e-db.ts && pnpm build && pnpm start --port ${PORT}`,
     url: `http://localhost:${PORT}/api/health`,
-    timeout: 300_000,
+    // Migrate, seed and a full production build (about three minutes for 211 routes).
+    timeout: 600_000,
     reuseExistingServer: false,
     stdout: "pipe",
     stderr: "pipe",
@@ -41,6 +52,8 @@ export default defineConfig({
       SHELL_PREVIEW: "true",
       APP_ENV: "test",
       APP_URL: `http://localhost:${PORT}`,
+      // prepare-e2e-db.ts refuses to run unless the E2E database is separate from this one.
+      DEV_DATABASE_URL: process.env.DATABASE_URL ?? "",
       DATABASE_URL: process.env.E2E_DATABASE_URL ?? "",
     },
   },

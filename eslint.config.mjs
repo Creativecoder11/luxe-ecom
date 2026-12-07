@@ -23,7 +23,7 @@ const eslintConfig = defineConfig([
   },
   {
     // Only the data/service layers, seeds and tests may touch Prisma directly; routes and components may not.
-    files: ["src/lib/**", "src/modules/**", "src/integrations/**", "prisma/**", "tests/**", "scripts/**"],
+    files: ["src/lib/**", "src/modules/**", "src/integrations/**", "src/jobs/**", "prisma/**", "tests/**", "scripts/**"],
     rules: { "no-restricted-imports": "off" },
   },
   globalIgnores([

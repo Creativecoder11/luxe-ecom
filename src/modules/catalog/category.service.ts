@@ -34,6 +34,7 @@ export interface CategoryNode {
   parentId: string | null;
   depth: number;
   productCount: number;
+  defaultTrackingMode: "NONE" | "BATCH_EXPIRY" | "SERIAL";
 }
 
 /** Flattened depth-first tree, ordered by sortOrder then name. */
@@ -42,14 +43,14 @@ export async function listCategoryTree(actor: StaffActor): Promise<CategoryNode[
   const rows = await db.category.findMany({
     where: { businessId: actor.businessId },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    select: { id: true, name: true, slug: true, status: true, parentId: true, _count: { select: { primaryProducts: true } } },
+    select: { id: true, name: true, slug: true, status: true, parentId: true, defaultTrackingMode: true, _count: { select: { primaryProducts: true } } },
   });
   const byParent = new Map<string | null, typeof rows>();
   for (const row of rows) byParent.set(row.parentId, [...(byParent.get(row.parentId) ?? []), row]);
   const out: CategoryNode[] = [];
   const walk = (parentId: string | null, depth: number) => {
     for (const row of byParent.get(parentId) ?? []) {
-      out.push({ id: row.id, name: row.name, slug: row.slug, status: row.status, parentId: row.parentId, depth, productCount: row._count.primaryProducts });
+      out.push({ id: row.id, name: row.name, slug: row.slug, status: row.status, parentId: row.parentId, depth, productCount: row._count.primaryProducts, defaultTrackingMode: row.defaultTrackingMode });
       walk(row.id, depth + 1);
     }
   };

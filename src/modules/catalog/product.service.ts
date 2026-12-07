@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { db, HEAVY_TRANSACTION } from "@/lib/db/client";
+import { orIfTableMissing } from "@/lib/db/missing-table";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { assertStorable, parseMajorToMinor } from "@/lib/money";
 import { isValidSlug, slugify } from "@/lib/slug";
@@ -11,6 +12,7 @@ import { validateProductAttributes, type AttributeDefinitionLike } from "./attri
 import { resolveCategoryAttributes } from "./category.service";
 import { RETAIL_PRICE_LIST } from "./defaults";
 import { validateDiscount } from "./discount";
+import { MAX_TAG_LENGTH, MAX_TAGS, parseTags } from "./tags";
 import { parseVideo, VIDEO_PROVIDER_LABEL } from "./video";
 import { buildVariantCombinations, combinationKey, findDuplicateSku, normalizeSku, type AxisSelection } from "./variants";
 
@@ -38,6 +40,8 @@ export const productInputSchema = z.object({
   additionalCategoryIds: z.array(z.string()).max(10).default([]),
   trackingMode: z.enum(["NONE", "BATCH_EXPIRY", "SERIAL"]).optional(),
   baseSku: z.string().trim().max(40).optional().default(""),
+  /** Comma separated. Left out (CSV import), the product keeps its tags. */
+  tags: z.string().max(1000).optional(),
   returnPolicyNote: z.string().trim().max(500).optional().default(""),
   seoTitle: z.string().trim().max(70).optional().default(""),
   seoDescription: z.string().trim().max(160).optional().default(""),
@@ -141,6 +145,8 @@ function prepareVideo(input: z.output<typeof productInputSchema>, errors: Record
 
 interface PreparedProduct {
   input: z.output<typeof productInputSchema>;
+  /** null: not part of this change. */
+  tags: string[] | null;
   discount: PreparedDiscount;
   video: { videoProvider: "YOUTUBE" | "VIMEO" | "DAILYMOTION" | null; videoUrl: string | null };
   slug: string;
@@ -287,16 +293,29 @@ async function prepareProduct(actor: StaffActor, raw: unknown, productId: string
   const discount = prepareDiscount(input, errors);
   const video = prepareVideo(input, errors);
 
+  // New products follow the category; an existing product keeps its mode unless another one is chosen.
+  const current = productId ? await db.product.findFirst({ where: { id: productId, businessId }, select: { trackingMode: true } }) : null;
+  const trackingMode = input.trackingMode ?? current?.trackingMode ?? category.defaultTrackingMode;
+  if (current && trackingMode !== current.trackingMode) {
+    const records = await orIfTableMissing((client) => client.traceability.count({ where: { businessId, variant: { productId: productId! } } }), 0);
+    if (records) errors.trackingMode = `Cannot change: ${records} batch or serial record${records === 1 ? "" : "s"} exist for this product`;
+  }
+
+  const tags = input.tags === undefined ? null : parseTags(input.tags);
+  if (tags?.invalid.length) errors.tags = `Use letters and numbers, up to ${MAX_TAG_LENGTH} characters: ${tags.invalid.slice(0, 3).join(", ")}`;
+  else if (tags && tags.tags.length > MAX_TAGS) errors.tags = `At most ${MAX_TAGS} tags`;
+
   if (Object.keys(errors).length) throw new ValidationError("Please correct the highlighted fields.", errors);
 
   return {
     input,
+    tags: tags?.tags ?? null,
     discount,
     video,
     slug,
     attributeValues: attributeResult.values,
     variants,
-    trackingMode: input.trackingMode ?? category.defaultTrackingMode,
+    trackingMode,
     productType: axes.length ? "VARIANT" : "SIMPLE",
   };
 }
@@ -382,6 +401,8 @@ function auditSummary(prepared: PreparedProduct) {
     title: prepared.input.title,
     slug: prepared.slug,
     categoryId: prepared.input.primaryCategoryId,
+    trackingMode: prepared.trackingMode,
+    ...(prepared.tags ? { tags: prepared.tags } : {}),
     discount: prepared.discount.discountType ? prepared.discount : null,
     video: prepared.video.videoUrl,
     variants: prepared.variants.map((v) => ({ sku: v.sku, price: v.priceMinor, compareAt: v.compareAtMinor, active: v.isActive })),
@@ -403,6 +424,7 @@ function productData(prepared: PreparedProduct) {
     returnPolicyNote: input.returnPolicyNote || null,
     seoTitle: input.seoTitle || null,
     seoDescription: input.seoDescription || null,
+    ...(prepared.tags ? { tags: prepared.tags } : {}),
     ...prepared.discount,
     ...prepared.video,
   };
@@ -442,10 +464,19 @@ export async function updateProduct(actor: StaffActor, productId: string, raw: u
   if (!existing) throw new NotFoundError("Product");
   if (existing.status === "ARCHIVED") throw new ConflictError("Restore this product before editing it.");
   const prepared = await prepareProduct(actor, raw, productId);
+  // A bundle stays a bundle when its product is edited (Admin → Bundles changes that).
+  const isBundle = existing.productType === "BUNDLE";
+  if (isBundle) {
+    const keep = new Set(prepared.variants.map((v) => v.combinationKey));
+    const removed = existing.variants.filter((v) => !keep.has(v.combinationKey)).map((v) => v.id);
+    if (removed.length && (await db.orderItem.count({ where: { variantId: { in: removed } } }))) {
+      throw new ConflictError("A bundle that has been ordered cannot be removed: returns need its contents. Make it inactive instead.");
+    }
+  }
 
   return translateUniqueViolations(() =>
     db.$transaction(async (tx) => {
-      const product = await tx.product.update({ where: { id: productId }, data: productData(prepared) });
+      const product = await tx.product.update({ where: { id: productId }, data: { ...productData(prepared), ...(isBundle ? { productType: "BUNDLE" as const } : {}) } });
       await writeProductDetails(tx, actor, productId, prepared);
       await recordAudit(tx, actor, {
         action: "product.updated",
@@ -455,6 +486,7 @@ export async function updateProduct(actor: StaffActor, productId: string, raw: u
           title: existing.title,
           slug: existing.slug,
           categoryId: existing.primaryCategoryId,
+          trackingMode: existing.trackingMode,
           variants: existing.variants.map((v) => ({ sku: v.sku, price: v.prices[0]?.amountMinor, active: v.isActive })),
         },
         after: auditSummary(prepared),
@@ -480,6 +512,10 @@ export async function publishProduct(actor: StaffActor, productId: string) {
     where: { productId, isActive: true, prices: { some: { priceList: { code: RETAIL_PRICE_LIST } } } },
   });
   if (priced === 0) throw new ValidationError("Add at least one active, priced variant before publishing.");
+  if (product.productType === "BUNDLE") {
+    const empty = await db.productVariant.count({ where: { productId, isActive: true, bundleItems: { none: {} } } });
+    if (empty) throw new ValidationError("Choose what every active bundle contains (Bundles) before publishing.");
+  }
 
   const definitions = await resolveCategoryAttributes(db, product.primaryCategoryId);
   const stored = await db.productAttributeValue.findMany({ where: { productId }, include: { attribute: { select: { code: true } } } });
@@ -556,6 +592,7 @@ export async function duplicateProduct(actor: StaffActor, productId: string) {
     },
   });
   if (!source) throw new NotFoundError("Product");
+  const bundleItems = source.productType === "BUNDLE" ? await db.bundleItem.findMany({ where: { bundleVariantId: { in: source.variants.map((v) => v.id) } } }) : [];
 
   let slug = `${source.slug}-copy`.slice(0, 80);
   for (let n = 2; await db.product.findFirst({ where: { businessId: actor.businessId, slug } }); n++) slug = `${source.slug}-copy-${n}`.slice(0, 80);
@@ -571,6 +608,8 @@ export async function duplicateProduct(actor: StaffActor, productId: string) {
     copySkus.set(v.id, candidate);
   }
 
+  // One insert per variant plus options and prices: long products exceed Prisma's 5 s default on a
+  // remote database, which closed the transaction mid-copy (integration run 2026-11-25).
   return translateUniqueViolations(() => db.$transaction(async (tx) => {
     const copy = await tx.product.create({
       data: {
@@ -584,6 +623,7 @@ export async function duplicateProduct(actor: StaffActor, productId: string) {
         productType: source.productType,
         trackingMode: source.trackingMode,
         baseSku: source.baseSku,
+        tags: source.tags,
         returnPolicyNote: source.returnPolicyNote,
         seoTitle: source.seoTitle,
         seoDescription: source.seoDescription,
@@ -603,8 +643,10 @@ export async function duplicateProduct(actor: StaffActor, productId: string) {
       },
     });
     for (const v of source.variants) {
+      const contents = bundleItems.filter((b) => b.bundleVariantId === v.id);
       await tx.productVariant.create({
         data: {
+          ...(contents.length ? { bundleItems: { create: contents.map((b) => ({ componentVariantId: b.componentVariantId, quantity: b.quantity })) } } : {}),
           businessId: actor.businessId,
           productId: copy.id,
           sku: copySkus.get(v.id)!,
@@ -623,7 +665,7 @@ export async function duplicateProduct(actor: StaffActor, productId: string) {
     await refreshPriceCache(tx, copy.id, await retailPriceListId(tx, actor.businessId));
     await recordAudit(tx, actor, { action: "product.duplicated", entityType: "Product", entityId: copy.id, after: { sourceId: source.id, slug } });
     return copy;
-  }));
+  }, HEAVY_TRANSACTION));
 }
 
 export type BulkProductAction = "publish" | "unpublish" | "archive";

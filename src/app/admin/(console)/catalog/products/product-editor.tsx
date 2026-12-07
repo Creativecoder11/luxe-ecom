@@ -22,6 +22,12 @@ interface Props {
   canEdit: boolean;
 }
 
+const TRACKING_LABEL: Record<EditorProduct["trackingMode"], string> = {
+  NONE: "None",
+  BATCH_EXPIRY: "Batch and expiry",
+  SERIAL: "Serial / IMEI",
+};
+
 const EMPTY_VARIANT: EditorVariant = { sku: "", barcode: "", price: "", compareAt: "", cost: "", weightGrams: "", isActive: true };
 
 function AttributeInput({
@@ -116,7 +122,10 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
   const [brandId, setBrandId] = useState(product?.brandId ?? "");
   const [taxClassId, setTaxClassId] = useState(product?.taxClassId ?? "");
   const [categoryId, setCategoryId] = useState(product?.primaryCategoryId ?? "");
+  // "" (new products only) uses the category's default.
+  const [trackingMode, setTrackingMode] = useState<EditorProduct["trackingMode"] | "">(product?.trackingMode ?? "");
   const [baseSku, setBaseSku] = useState(product?.baseSku ?? "");
+  const [tags, setTags] = useState(product?.tags ?? "");
   const [returnPolicyNote, setReturnPolicyNote] = useState(product?.returnPolicyNote ?? "");
   const [seoTitle, setSeoTitle] = useState(product?.seoTitle ?? "");
   const [seoDescription, setSeoDescription] = useState(product?.seoDescription ?? "");
@@ -167,7 +176,9 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
     brandId,
     taxClassId,
     primaryCategoryId: categoryId,
+    trackingMode: trackingMode || undefined,
     baseSku,
+    tags,
     returnPolicyNote,
     seoTitle,
     seoDescription,
@@ -234,6 +245,24 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
                 {taxClasses.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.rateBasisPoints / 100}%)</option>)}
               </Select>
             )}
+          </Field>
+          <Field
+            id="trackingMode"
+            label="Traceability"
+            hint={product ? "Cannot change once batch or serial records exist." : "Cannot change later once batch or serial records exist."}
+            error={errors.trackingMode}
+          >
+            {(aria) => (
+              <Select {...aria} value={trackingMode} onChange={(e) => setTrackingMode(e.target.value as EditorProduct["trackingMode"] | "")} disabled={disabled}>
+                {product ? null : (
+                  <option value="">Category default{(() => { const c = categories.find((x) => x.id === categoryId); return c ? ` (${TRACKING_LABEL[c.defaultTrackingMode]})` : ""; })()}</option>
+                )}
+                {(Object.keys(TRACKING_LABEL) as EditorProduct["trackingMode"][]).map((m) => <option key={m} value={m}>{TRACKING_LABEL[m]}</option>)}
+              </Select>
+            )}
+          </Field>
+          <Field id="tags" label="Tags" error={errors.tags} hint="Separate with commas, for example: eid-offer, waterproof. Shown on the product page and usable as a filter." className="sm:col-span-2">
+            {(aria) => <Input {...aria} value={tags} onChange={(e) => setTags(e.target.value)} disabled={disabled} maxLength={1000} />}
           </Field>
           <Field id="description" label="Description" error={errors.description} className="sm:col-span-2">
             {(aria) => <Textarea {...aria} rows={6} value={description} onChange={(e) => setDescription(e.target.value)} disabled={disabled} />}

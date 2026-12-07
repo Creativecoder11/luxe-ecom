@@ -15,14 +15,25 @@ export async function resolveOrderCustomer(
   businessId: string,
   input: { name: string; phoneE164: string; email: string | null; userId: string | null },
 ): Promise<{ id: string }> {
+  let linkUserId = input.userId;
   if (input.userId) {
-    const own = await tx.customer.findUnique({ where: { userId: input.userId }, select: { id: true } });
-    if (own) return own;
+    const own = await tx.customer.findUnique({ where: { userId: input.userId }, select: { id: true, businessId: true } });
+    if (own?.businessId === businessId) return { id: own.id };
+    // A login is linked to one customer record only. If that is another business's, it is neither used nor moved.
+    if (own) linkUserId = null;
   }
   const byPhone = await tx.customer.findUnique({ where: { businessId_phoneE164: { businessId, phoneE164: input.phoneE164 } }, select: { id: true, userId: true } });
   if (byPhone) return { id: byPhone.id };
-  return tx.customer.create({
-    data: { businessId, name: input.name, phoneE164: input.phoneE164, email: input.email, userId: input.userId },
-    select: { id: true },
+  // Race-safe create: two simultaneous first orders for one phone must share one customer. A plain
+  // create would fail the second with a unique violation (P2002); INSERT … ON CONFLICT DO NOTHING
+  // waits for the other transaction, then the lookup below sees its committed row.
+  await tx.customer.createMany({
+    data: [{ businessId, name: input.name, phoneE164: input.phoneE164, email: input.email, userId: linkUserId }],
+    skipDuplicates: true,
   });
+  const created = await tx.customer.findUnique({ where: { businessId_phoneE164: { businessId, phoneE164: input.phoneE164 } }, select: { id: true } });
+  if (created) return created;
+  // Only reachable when the conflict was on userId (the same account checking out twice at once).
+  if (!linkUserId) throw new Error("Customer insert was skipped but no customer exists for this phone");
+  return tx.customer.findFirstOrThrow({ where: { userId: linkUserId, businessId }, select: { id: true } });
 }

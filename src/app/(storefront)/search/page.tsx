@@ -14,7 +14,7 @@ async function SearchResults({ searchParams }: Pick<PageProps<"/search">, "searc
   const filters = parseListingParams(await searchParams);
   if (!filters.q) {
     return (
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-10">
         <EmptyState icon={<SearchX />} title="Search the store" description="Type a product name, brand or SKU in the search box." />
       </div>
     );
@@ -23,7 +23,7 @@ async function SearchResults({ searchParams }: Pick<PageProps<"/search">, "searc
   if (!listing) return null;
   return (
     <>
-      <p className="mx-auto max-w-7xl px-4 pt-6 text-sm text-muted-foreground sm:px-6 lg:px-8">
+      <p className="mx-auto max-w-7xl px-4 pt-6 text-sm text-muted-foreground">
         Results for <span className="font-semibold text-foreground">“{filters.q}”</span>
       </p>
       <ListingView listing={listing} filters={filters} basePath="/search" />

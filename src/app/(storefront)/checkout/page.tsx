@@ -11,6 +11,7 @@ import { getBusinessId } from "@/modules/business/context";
 import { readCartToken } from "@/modules/cart/cart-cookie";
 import { loadCartView } from "@/modules/cart/cart.service";
 import { getLastShippingDetails, quoteCheckout } from "@/modules/checkout/checkout.service";
+import { listAddresses, type SavedAddress } from "@/modules/customers/address.service";
 import { getCustomerUser } from "@/modules/identity/session";
 import { getCommerceSettingsForStore } from "@/modules/settings/store-settings";
 import { CheckoutForm } from "./checkout-form";
@@ -39,9 +40,18 @@ async function Checkout() {
     return <Alert tone="warning" title="Ordering is paused">Cash on Delivery is currently unavailable. Please check back soon.</Alert>;
   }
 
-  const last = user ? await getLastShippingDetails(businessId, user.id) : null;
+  const [last, addresses] = await Promise.all([
+    user ? getLastShippingDetails(businessId, user.id) : null,
+    user ? listAddresses(businessId, user.id) : ([] as SavedAddress[]),
+  ]);
   const phone = last?.phone ?? user?.phone ?? "";
   const parsed = phone ? normalizeBdMobile(phone) : null;
+  const savedAddresses = addresses.map((a) => ({
+    id: a.id,
+    label: `${a.label || a.recipientName}: ${a.addressLine}, ${a.upazila}, ${a.districtName}`,
+    values: { name: a.recipientName, phone: a.phone, district: a.district, upazila: a.upazila, area: a.area, addressLine: a.addressLine },
+  }));
+  const preferred = addresses.find((a) => a.isDefault)?.id ?? null;
   const prefill = {
     name: last?.name ?? user?.name ?? "",
     phone: parsed?.ok ? parsed.national : "",
@@ -50,6 +60,7 @@ async function Checkout() {
     upazila: last?.upazila ?? "",
     area: last?.area ?? "",
     addressLine: last?.addressLine ?? "",
+    ...(savedAddresses.find((a) => a.id === preferred)?.values ?? {}),
   };
   const initialQuote = await quoteCheckout(businessId, token, prefill.district);
 
@@ -66,6 +77,8 @@ async function Checkout() {
         lines={view.lines.map((l) => ({ key: l.variantId, title: l.productTitle, variantTitle: l.variantTitle, quantity: l.quantity, lineTotalMinor: l.lineTotalMinor }))}
         initialQuote={initialQuote}
         prefill={prefill}
+        savedAddresses={savedAddresses}
+        initialAddressId={preferred}
         couponCode={view.couponCode}
       />
     </>
@@ -76,7 +89,7 @@ export default function CheckoutPage() {
   return (
     <>
       <StorefrontPageHeader title="Checkout" />
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-10">
         <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
           <Checkout />
         </Suspense>

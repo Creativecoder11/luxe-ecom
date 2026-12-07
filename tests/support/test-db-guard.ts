@@ -32,21 +32,30 @@ export function supabaseProjectRef(url: URL): string | null {
 
 export const databaseName = (url: URL) => decodeURIComponent(url.pathname.replace(/^\//, ""));
 
-export function assertSafeTestDatabase(testRaw: string | undefined, devRaw: string | undefined): URL {
-  const test = parse("TEST_DATABASE_URL", testRaw);
+function assertIsolated(name: string, suffix: "_test" | "_e2e", raw: string | undefined, devRaw: string | undefined): URL {
+  const test = parse(name, raw);
   const dev = parse("DATABASE_URL", devRaw);
-  if (testRaw === devRaw) throw new Error("TEST_DATABASE_URL must differ from DATABASE_URL.");
+  if (raw === devRaw) throw new Error(`${name} must differ from DATABASE_URL.`);
 
   const testDb = databaseName(test);
-  if (!/_test$/.test(testDb)) throw new Error(`Refusing test database "${testDb}": its name must end with "_test".`);
+  if (!testDb.endsWith(suffix)) throw new Error(`Refusing test database "${testDb}": its name must end with "${suffix}".`);
 
   const sameServer = test.hostname === dev.hostname && (test.port || "5432") === (dev.port || "5432");
-  if (sameServer && testDb === databaseName(dev)) throw new Error("TEST_DATABASE_URL points at the same database as DATABASE_URL.");
+  if (sameServer && testDb === databaseName(dev)) throw new Error(`${name} points at the same database as DATABASE_URL.`);
 
   const testRef = supabaseProjectRef(test);
   const devRef = supabaseProjectRef(dev);
   if (testRef && devRef && testRef === devRef) {
-    throw new Error("TEST_DATABASE_URL is in the same Supabase project as DATABASE_URL; use a separate project for tests.");
+    throw new Error(`${name} is in the same Supabase project as DATABASE_URL; use a separate project for tests.`);
   }
   return test;
+}
+
+export function assertSafeTestDatabase(testRaw: string | undefined, devRaw: string | undefined): URL {
+  return assertIsolated("TEST_DATABASE_URL", "_test", testRaw, devRaw);
+}
+
+/** The browser-test database is emptied on every run too (scripts/prepare-e2e-db.ts). */
+export function assertSafeE2eDatabase(e2eRaw: string | undefined, devRaw: string | undefined): URL {
+  return assertIsolated("E2E_DATABASE_URL", "_e2e", e2eRaw, devRaw);
 }

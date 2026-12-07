@@ -8,6 +8,7 @@ import { maskPhone, normalizeBdMobile } from "@/lib/phone";
 import { recordAudit } from "@/modules/audit/service";
 import { resolveOrderCustomer } from "@/modules/customers/customer.service";
 import { assertCan, can, type StaffActor } from "@/modules/identity/actor";
+import { assigneeScopeWhere, linkableCustomerId, linkScope, type LinkScope } from "@/modules/identity/scope";
 import { findCustomerByPhone } from "./customer-360";
 import { canMoveLead, canMoveTask, isLeadOpen } from "./rules";
 
@@ -42,8 +43,8 @@ export const leadSchema = z.object({
 
 /**
  * Records an inquiry. A phone that already belongs to a customer links the lead to that customer
- * (no duplicate customer); an open lead with the same phone is refused so two agents do not chase
- * the same person.
+ * (no duplicate customer), unless that customer is outside the actor's scope; an open lead with the
+ * same phone is refused so two agents do not chase the same person.
  */
 export async function createLead(actor: StaffActor, raw: unknown) {
   assertCan(actor, "customers.manage");
@@ -55,18 +56,21 @@ export async function createLead(actor: StaffActor, raw: unknown) {
     phoneE164 = p.e164;
   }
   if (!phoneE164 && !input.email) throw new ValidationError("Enter a phone number or an email.", { phone: "Enter a phone or email" });
+  // Staff who only see assigned records keep the leads they enter.
+  const scope = await linkScope(actor);
+  if (!input.assigneeId && scope.limited) input.assigneeId = actor.userId;
   return db.$transaction(async (tx) => {
     if (input.assigneeId) await assertAssignable(tx, actor, input.assigneeId);
     if (phoneE164) {
       const open = await tx.lead.findFirst({ where: { businessId: actor.businessId, phoneE164, stage: { in: ["NEW", "CONTACTED", "QUALIFIED"] } }, select: { number: true } });
       if (open) throw new ConflictError(`This number already has an open lead (${open.number}).`);
     }
-    const customer = phoneE164 ? await findCustomerByPhone(tx, actor.businessId, phoneE164) : null;
+    const customerId = phoneE164 ? await linkableCustomerId(tx, actor, scope, await findCustomerByPhone(tx, actor.businessId, phoneE164)) : null;
     const number = formatDocumentNumber("LEAD", await nextSequenceValue(tx, actor.businessId, "LEAD"));
     const lead = await tx.lead.create({
-      data: { businessId: actor.businessId, number, name: input.name, phoneE164, email: input.email || null, source: input.source, interest: input.interest, assigneeId: input.assigneeId || null, customerId: customer?.id ?? null, createdById: actor.userId },
+      data: { businessId: actor.businessId, number, name: input.name, phoneE164, email: input.email || null, source: input.source, interest: input.interest, assigneeId: input.assigneeId || null, customerId, createdById: actor.userId },
     });
-    await recordAudit(tx, actor, { action: "lead.created", entityType: "Lead", entityId: lead.id, after: { number, source: input.source, linkedCustomer: !!customer, assigneeId: lead.assigneeId } });
+    await recordAudit(tx, actor, { action: "lead.created", entityType: "Lead", entityId: lead.id, after: { number, source: input.source, linkedCustomer: !!customerId, assigneeId: lead.assigneeId } });
     return lead;
   });
 }
@@ -77,14 +81,18 @@ const moveLeadSchema = z.object({ stage: z.enum(["NEW", "CONTACTED", "QUALIFIED"
 export async function moveLead(actor: StaffActor, leadId: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const input = moveLeadSchema.parse(raw);
+  const scope = await linkScope(actor);
   return db.$transaction(async (tx) => {
-    const lead = await tx.lead.findFirst({ where: { id: leadId, businessId: actor.businessId } });
+    const lead = await tx.lead.findFirst({ where: { id: leadId, businessId: actor.businessId, ...scope.assigned } });
     if (!lead) throw new NotFoundError("Lead");
     if (!canMoveLead(lead.stage, input.stage)) throw new DomainError(`A lead that is "${LEAD_STAGE_LABEL[lead.stage]}" cannot move to "${LEAD_STAGE_LABEL[input.stage]}".`, "INVALID_LEAD_STAGE");
     if (input.stage === "LOST" && !input.lostReason) throw new ValidationError("Say why the lead was lost.", { lostReason: "Enter a reason" });
     let customerId = lead.customerId;
     if (input.stage === "WON" && !customerId) {
       if (!lead.phoneE164) throw new ValidationError("Add a phone number before marking the lead as won, so a customer record can be created.", { phone: "Phone required" });
+      // The lead keeps its assignee, so attaching an existing customer would put that customer in their scope.
+      const existing = await tx.customer.findUnique({ where: { businessId_phoneE164: { businessId: actor.businessId, phoneE164: lead.phoneE164 } }, select: { id: true } });
+      if (existing && !(await linkableCustomerId(tx, actor, scope, existing))) throw new DomainError("This number belongs to a customer outside your assigned records. Ask someone who can see all customers to mark this lead as won.", "OUT_OF_SCOPE");
       customerId = (await resolveOrderCustomer(tx, actor.businessId, { name: lead.name, phoneE164: lead.phoneE164, email: lead.email, userId: null })).id;
     }
     const updated = await tx.lead.updateMany({
@@ -98,8 +106,9 @@ export async function moveLead(actor: StaffActor, leadId: string, raw: unknown) 
 
 export async function assignLead(actor: StaffActor, leadId: string, assigneeId: string) {
   assertCan(actor, "customers.manage");
+  const scope = await assigneeScopeWhere(actor);
   return db.$transaction(async (tx) => {
-    const lead = await tx.lead.findFirst({ where: { id: leadId, businessId: actor.businessId } });
+    const lead = await tx.lead.findFirst({ where: { id: leadId, businessId: actor.businessId, ...scope } });
     if (!lead) throw new NotFoundError("Lead");
     if (assigneeId) await assertAssignable(tx, actor, assigneeId);
     await tx.lead.update({ where: { id: lead.id }, data: { assigneeId: assigneeId || null } });
@@ -107,25 +116,39 @@ export async function assignLead(actor: StaffActor, leadId: string, assigneeId: 
   });
 }
 
-export async function listLeads(actor: StaffActor, filters: { stage?: string; mine?: boolean; q?: string }) {
+export const LEADS_PAGE_SIZE = 25;
+export const TASKS_PAGE_SIZE = 50;
+
+/** `stage` is one stage, "all", or nothing for the open ones. */
+export async function listLeads(actor: StaffActor, filters: { stage?: string; mine?: boolean; q?: string; page?: number }) {
   assertCan(actor, "customers.view");
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
   const stage = (["NEW", "CONTACTED", "QUALIFIED", "WON", "LOST"] as LeadStage[]).includes(filters.stage as LeadStage) ? (filters.stage as LeadStage) : undefined;
   const q = filters.q?.trim();
-  const rows = await db.lead.findMany({
-    where: {
-      businessId: actor.businessId,
-      ...(stage ? { stage } : { stage: { in: ["NEW", "CONTACTED", "QUALIFIED"] } }),
-      ...(filters.mine ? { assigneeId: actor.userId } : {}),
-      ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { number: { contains: q, mode: "insensitive" } }, { interest: { contains: q, mode: "insensitive" } }] } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: 200,
-    include: { assignee: { select: { name: true } }, customer: { select: { id: true, name: true } }, _count: { select: { calls: true, tasks: true } } },
-  });
-  const counts = await db.lead.groupBy({ by: ["stage"], where: { businessId: actor.businessId }, _count: { _all: true } });
+  const scope = await assigneeScopeWhere(actor);
+  const where: Prisma.LeadWhereInput = {
+    businessId: actor.businessId,
+    ...(stage ? { stage } : filters.stage === "all" ? {} : { stage: { in: ["NEW", "CONTACTED", "QUALIFIED"] } }),
+    ...(filters.mine ? { assigneeId: actor.userId } : scope),
+    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { number: { contains: q, mode: "insensitive" } }, { interest: { contains: q, mode: "insensitive" } }] } : {}),
+  };
+  const [rows, total, counts] = await Promise.all([
+    db.lead.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * LEADS_PAGE_SIZE,
+      take: LEADS_PAGE_SIZE,
+      include: { assignee: { select: { name: true } }, customer: { select: { id: true, name: true } }, _count: { select: { calls: true, tasks: true } } },
+    }),
+    db.lead.count({ where }),
+    db.lead.groupBy({ by: ["stage"], where: { businessId: actor.businessId, ...scope }, _count: { _all: true } }),
+  ]);
   const pii = can(actor, "customers.pii");
   return {
     rows: rows.map((l) => ({ ...l, phoneDisplay: l.phoneE164 ? (pii ? l.phoneE164 : maskPhone(l.phoneE164)) : null, emailDisplay: l.email ? (pii ? l.email : "•••") : null })),
+    total,
+    page,
+    pageCount: Math.max(1, Math.ceil(total / LEADS_PAGE_SIZE)),
     counts: Object.fromEntries(counts.map((c) => [c.stage, c._count._all])) as Partial<Record<LeadStage, number>>,
   };
 }
@@ -144,22 +167,23 @@ export const taskSchema = z.object({
   ticketId: z.string().optional().default(""),
 });
 
-/** Assigns a follow-up (MVP 9). Linked records must belong to the same business. */
+/** Assigns a follow-up (MVP 9). Linked records must belong to the same business and be in the actor's scope. */
 export async function createTask(actor: StaffActor, raw: unknown) {
   assertCan(actor, "customers.manage");
   const input = taskSchema.parse(raw);
   const dueAt = parseDhakaDateTime(input.dueAt, "dueAt");
-  return db.$transaction((tx) => createTaskTx(tx, actor, { ...input, dueAt }));
+  const scope = await linkScope(actor);
+  return db.$transaction((tx) => createTaskTx(tx, actor, scope, { ...input, dueAt }));
 }
 
-export async function createTaskTx(tx: Tx, actor: StaffActor, input: { title: string; notes?: string; dueAt: Date; assigneeId: string; customerId?: string; leadId?: string; orderId?: string; ticketId?: string }) {
+export async function createTaskTx(tx: Tx, actor: StaffActor, scope: LinkScope, input: { title: string; notes?: string; dueAt: Date; assigneeId: string; customerId?: string; leadId?: string; orderId?: string; ticketId?: string }) {
   await assertAssignable(tx, actor, input.assigneeId);
   const b = actor.businessId;
   const [customer, lead, order, ticket] = await Promise.all([
-    input.customerId ? tx.customer.findFirst({ where: { id: input.customerId, businessId: b }, select: { id: true } }) : null,
-    input.leadId ? tx.lead.findFirst({ where: { id: input.leadId, businessId: b }, select: { id: true, customerId: true } }) : null,
-    input.orderId ? tx.order.findFirst({ where: { id: input.orderId, businessId: b }, select: { id: true, customerId: true } }) : null,
-    input.ticketId ? tx.supportTicket.findFirst({ where: { id: input.ticketId, businessId: b }, select: { id: true, customerId: true } }) : null,
+    input.customerId ? tx.customer.findFirst({ where: { AND: [{ id: input.customerId, businessId: b }, scope.customer] }, select: { id: true } }) : null,
+    input.leadId ? tx.lead.findFirst({ where: { id: input.leadId, businessId: b, ...scope.assigned }, select: { id: true, customerId: true } }) : null,
+    input.orderId ? tx.order.findFirst({ where: { AND: [{ id: input.orderId, businessId: b }, scope.order] }, select: { id: true, customerId: true } }) : null,
+    input.ticketId ? tx.supportTicket.findFirst({ where: { id: input.ticketId, businessId: b, ...scope.assigned }, select: { id: true, customerId: true } }) : null,
   ]);
   if ((input.customerId && !customer) || (input.leadId && !lead) || (input.orderId && !order) || (input.ticketId && !ticket)) throw new NotFoundError("Linked record");
   const task = await tx.followUpTask.create({
@@ -186,8 +210,9 @@ const moveTaskSchema = z.object({ status: z.enum(["OPEN", "IN_PROGRESS", "COMPLE
 export async function moveTask(actor: StaffActor, taskId: string, raw: unknown) {
   assertCan(actor, "customers.manage");
   const { status } = moveTaskSchema.parse(raw);
+  const scope = await assigneeScopeWhere(actor);
   return db.$transaction(async (tx) => {
-    const task = await tx.followUpTask.findFirst({ where: { id: taskId, businessId: actor.businessId } });
+    const task = await tx.followUpTask.findFirst({ where: { id: taskId, businessId: actor.businessId, ...scope } });
     if (!task) throw new NotFoundError("Task");
     if (!canMoveTask(task.status, status)) throw new DomainError(`A task that is "${TASK_STATUS_LABEL[task.status]}" cannot become "${TASK_STATUS_LABEL[status]}".`, "INVALID_TASK_STATUS");
     const updated = await tx.followUpTask.updateMany({ where: { id: task.id, status: task.status }, data: { status, completedAt: status === "COMPLETED" ? new Date() : null } });
@@ -196,26 +221,37 @@ export async function moveTask(actor: StaffActor, taskId: string, raw: unknown) 
   });
 }
 
-export async function listTasks(actor: StaffActor, filters: { scope?: string; status?: string }) {
+export async function listTasks(actor: StaffActor, filters: { scope?: string; status?: string; q?: string; page?: number }) {
   assertCan(actor, "customers.view");
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
   const open = filters.status !== "done";
-  const rows = await db.followUpTask.findMany({
-    where: {
-      businessId: actor.businessId,
-      status: open ? { in: ["OPEN", "IN_PROGRESS"] } : { in: ["COMPLETED", "CANCELLED"] },
-      ...(filters.scope === "all" ? {} : { assigneeId: actor.userId }),
-    },
-    orderBy: open ? { dueAt: "asc" } : { updatedAt: "desc" },
-    take: 200,
-    include: {
-      assignee: { select: { name: true } },
-      customer: { select: { id: true, name: true } },
-      lead: { select: { id: true, number: true } },
-      order: { select: { id: true, number: true } },
-      ticket: { select: { id: true, number: true } },
-    },
-  });
-  return rows;
+  const assigned = filters.scope === "all" ? await assigneeScopeWhere(actor) : { assigneeId: actor.userId };
+  const q = filters.q?.trim();
+  const contains = { contains: q, mode: "insensitive" as const };
+  const where: Prisma.FollowUpTaskWhereInput = {
+    businessId: actor.businessId,
+    status: open ? { in: ["OPEN", "IN_PROGRESS"] } : { in: ["COMPLETED", "CANCELLED"] },
+    ...assigned,
+    ...(q ? { OR: [{ title: contains }, { customer: { name: contains } }, { order: { number: contains } }, { ticket: { number: contains } }, { lead: { number: contains } }] } : {}),
+  };
+  const [rows, total, overdue] = await Promise.all([
+    db.followUpTask.findMany({
+      where,
+      orderBy: open ? [{ dueAt: "asc" }, { id: "asc" }] : [{ updatedAt: "desc" }, { id: "asc" }],
+      skip: (page - 1) * TASKS_PAGE_SIZE,
+      take: TASKS_PAGE_SIZE,
+      include: {
+        assignee: { select: { name: true } },
+        customer: { select: { id: true, name: true } },
+        lead: { select: { id: true, number: true } },
+        order: { select: { id: true, number: true } },
+        ticket: { select: { id: true, number: true } },
+      },
+    }),
+    db.followUpTask.count({ where }),
+    open ? db.followUpTask.count({ where: { AND: [where, { dueAt: { lt: new Date() } }] } }) : 0,
+  ]);
+  return { rows, total, overdue, page, pageCount: Math.max(1, Math.ceil(total / TASKS_PAGE_SIZE)) };
 }
 
 /** Open tasks assigned to the actor that are due by the end of today (Dhaka) or overdue: the reminder badge. */

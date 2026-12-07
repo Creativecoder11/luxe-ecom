@@ -10,11 +10,13 @@ import { formatMoney } from "@/lib/money";
 import { maskPhone } from "@/lib/phone";
 import { getBusinessId } from "@/modules/business/context";
 import { getOrderByPublicToken } from "@/modules/checkout/checkout.service";
+import { PaymentNotice, PayOnline } from "../../../payment/pay-online";
 
 export const metadata: Metadata = { title: "Order placed", robots: { index: false, follow: false } };
 
-async function Confirmation({ params }: { params: Promise<{ token: string }> }) {
+async function Confirmation({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { token } = await params;
+  const { payment } = await searchParams;
   const order = await getOrderByPublicToken(await getBusinessId(), token);
   if (!order) notFound();
   const address = order.shippingAddress as { recipientName: string; districtName: string; upazila: string; area: string | null; addressLine: string };
@@ -30,10 +32,16 @@ async function Confirmation({ params }: { params: Promise<{ token: string }> }) 
       <Card className="space-y-4 p-5">
         <h2 className="font-semibold">Order details</h2>
         <OrderSummary order={order} />
-        <p className="rounded-lg bg-surface-muted p-3 text-sm">
-          Please keep <span className="font-semibold">{formatMoney(order.totalMinor)}</span> ready to pay in cash when your order arrives.
-        </p>
+        {order.paymentStatus === "PAID" ? (
+          <p className="rounded-lg bg-surface-muted p-3 text-sm">Paid online. There is nothing to pay on delivery.</p>
+        ) : (
+          <p className="rounded-lg bg-surface-muted p-3 text-sm">
+            Please keep <span className="font-semibold">{formatMoney(order.totalMinor)}</span> ready to pay in cash when your order arrives.
+          </p>
+        )}
       </Card>
+      <PaymentNotice notice={typeof payment === "string" ? payment : undefined} paymentStatus={order.paymentStatus} />
+      <PayOnline businessId={order.businessId} publicToken={order.publicToken} />
       <Card className="space-y-1 p-5 text-sm">
         <h2 className="mb-2 font-semibold">Delivering to</h2>
         <p>{address.recipientName}</p>
@@ -48,11 +56,11 @@ async function Confirmation({ params }: { params: Promise<{ token: string }> }) 
   );
 }
 
-export default function OrderPlacedPage({ params }: PageProps<"/checkout/success/[token]">) {
+export default function OrderPlacedPage({ params, searchParams }: PageProps<"/checkout/success/[token]">) {
   return (
     <div className="px-4 py-12 sm:px-6">
       <Suspense fallback={<Skeleton className="mx-auto h-96 max-w-2xl rounded-xl" />}>
-        <Confirmation params={params} />
+        <Confirmation params={params} searchParams={searchParams} />
       </Suspense>
     </div>
   );

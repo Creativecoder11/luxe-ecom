@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { Alert, Card } from "@/components/ui/display";
 import { FormAlert } from "@/components/ui/form-alert";
@@ -24,10 +25,13 @@ interface Props {
   lines: CheckoutLine[];
   initialQuote: CheckoutQuote;
   prefill: { name: string; phone: string; email: string; district: string; upazila: string; area: string; addressLine: string };
+  /** The signed-in customer's address book. */
+  savedAddresses: { id: string; label: string; values: Omit<Props["prefill"], "email"> }[];
+  initialAddressId: string | null;
   couponCode: string | null;
 }
 
-export function CheckoutForm({ idempotencyKey, districts, lines, initialQuote, prefill, couponCode }: Props) {
+export function CheckoutForm({ idempotencyKey, districts, lines, initialQuote, prefill, savedAddresses, initialAddressId, couponCode }: Props) {
   const [state, formAction] = useActionState(placeOrderAction, null);
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   const [district, setDistrict] = useState(echoed(state, "district") ?? prefill.district);
@@ -40,7 +44,16 @@ export function CheckoutForm({ idempotencyKey, districts, lines, initialQuote, p
   }, [district]);
 
   const canPlace = !!district && quote.deliverable && quote.codAvailable && !quoting;
-  const value = (key: keyof Props["prefill"]) => echoed(state, key) ?? prefill[key];
+  // A picked address fills the fields until the next submit; after that, what was typed wins.
+  const [picked, setPicked] = useState<{ n: number; state: typeof state; values: Omit<Props["prefill"], "email"> } | null>(null);
+  const value = (key: keyof Props["prefill"]) => (picked && picked.state === state && key !== "email" ? picked.values[key] : (echoed(state, key) ?? (picked && key !== "email" ? picked.values[key] : prefill[key])));
+  const pick = (id: string) => {
+    const address = savedAddresses.find((a) => a.id === id);
+    if (!address) return;
+    setPicked({ n: (picked?.n ?? 0) + 1, state, values: address.values });
+    setDistrict(address.values.district);
+  };
+  const filled = picked?.n ?? 0;
 
   return (
     <form action={formAction} className="grid gap-8 lg:grid-cols-[1fr_24rem]" noValidate>
@@ -48,14 +61,27 @@ export function CheckoutForm({ idempotencyKey, districts, lines, initialQuote, p
       <input type="hidden" name="paymentMethod" value="COD" />
       <div className="space-y-6">
         <FormAlert state={state} />
+        {savedAddresses.length ? (
+          <Card className="space-y-2 p-5">
+            <Field id="savedAddress" label="Saved address">
+              {(aria) => (
+                <Select {...aria} defaultValue={initialAddressId ?? ""} onChange={(e) => pick(e.target.value)}>
+                  {initialAddressId ? null : <option value="">Choose a saved address</option>}
+                  {savedAddresses.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                </Select>
+              )}
+            </Field>
+            <p className="text-xs text-muted-foreground">Fills the form below; you can still change it. <Link href="/account/addresses" className="underline">Manage addresses</Link></p>
+          </Card>
+        ) : null}
         <Card className="space-y-4 p-5">
           <h2 className="text-lg font-semibold">Contact</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="name" label="Full name" error={errors.name} required>
-              {(aria) => <Input {...aria} name="name" autoComplete="name" defaultValue={value("name")} required />}
+              {(aria) => <Input {...aria} key={filled} name="name" autoComplete="name" defaultValue={value("name")} required />}
             </Field>
             <Field id="phone" label="Mobile number" hint="We'll use this to confirm and deliver your order." error={errors.phone} required>
-              {(aria) => <Input {...aria} name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={value("phone")} required />}
+              {(aria) => <Input {...aria} key={filled} name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={value("phone")} required />}
             </Field>
             <Field id="email" label="Email" hint="Optional" error={errors.email} className="sm:col-span-2">
               {(aria) => <Input {...aria} name="email" type="email" autoComplete="email" defaultValue={value("email")} />}
@@ -79,13 +105,13 @@ export function CheckoutForm({ idempotencyKey, districts, lines, initialQuote, p
               )}
             </Field>
             <Field id="upazila" label="Upazila / thana" error={errors.upazila} required>
-              {(aria) => <Input {...aria} name="upazila" defaultValue={value("upazila")} required />}
+              {(aria) => <Input {...aria} key={filled} name="upazila"defaultValue={value("upazila")} required />}
             </Field>
             <Field id="area" label="Area" hint="Optional, e.g. Dhanmondi 27" error={errors.area}>
-              {(aria) => <Input {...aria} name="area" defaultValue={value("area")} />}
+              {(aria) => <Input {...aria} key={filled} name="area"defaultValue={value("area")} />}
             </Field>
             <Field id="addressLine" label="House, road and landmark" error={errors.addressLine} required>
-              {(aria) => <Input {...aria} name="addressLine" autoComplete="street-address" defaultValue={value("addressLine")} required />}
+              {(aria) => <Input {...aria} key={filled} name="addressLine"autoComplete="street-address" defaultValue={value("addressLine")} required />}
             </Field>
             <Field id="note" label="Note for delivery" hint="Optional" error={errors.note} className="sm:col-span-2">
               {(aria) => <Textarea {...aria} name="note" rows={2} defaultValue={echoed(state, "note") ?? ""} />}

@@ -117,6 +117,10 @@ describe("identities (FR-CRM-01)", () => {
     expect(normalizeIdentity("EMAIL", "  Rahim@Example.COM ")).toEqual({ ok: true, value: "rahim@example.com" });
     expect(normalizeIdentity("FACEBOOK", "https://www.facebook.com/Rahim.Store/?ref=x")).toEqual({ ok: true, value: "rahim.store" });
     expect(normalizeIdentity("FACEBOOK", "https://m.facebook.com/rahim.store")).toEqual({ ok: true, value: "rahim.store" });
+    // Links pasted without the scheme normalize to the same value (duplicate detection relies on it).
+    for (const v of ["facebook.com/Rahim.Store/", "www.facebook.com/rahim.store", "m.facebook.com/rahim.store", "fb.com/rahim.store", "rahim.store"]) {
+      expect(normalizeIdentity("FACEBOOK", v)).toEqual({ ok: true, value: "rahim.store" });
+    }
   });
   it("rejects invalid values", () => {
     expect(normalizeIdentity("PHONE", "12345").ok).toBe(false);

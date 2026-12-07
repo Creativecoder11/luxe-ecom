@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import type { ActionResult } from "@/lib/action-result";
 import { echoed } from "@/lib/action-result";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,8 @@ export function ActionForm({ action, fields, submitLabel, pendingLabel, columns 
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   const [open, setOpen] = useState(!collapsedLabel);
   const formRef = useRef<HTMLFormElement>(null);
+  // Several of these forms can be on one page: ids must not collide, or labels point at the wrong form.
+  const uid = useId();
   const [selects, setSelects] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.filter((f) => f.kind === "select").map((f) => [f.name, (f as { defaultValue?: string }).defaultValue ?? ""])),
   );
@@ -65,7 +67,7 @@ export function ActionForm({ action, fields, submitLabel, pendingLabel, columns 
         {fields.map((f) => {
           if (f.kind === "hidden") return <input key={f.name} type="hidden" name={f.name} value={f.value} />;
           const wide = "wide" in f && f.wide ? "sm:col-span-2" : undefined;
-          const id = `af-${f.name}`;
+          const id = `af-${uid}-${f.name}`;
           if (f.kind === "checkbox") {
             return (
               <label key={f.name} className={cn("flex items-center gap-2 text-sm", wide)}>

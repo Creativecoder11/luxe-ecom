@@ -13,7 +13,18 @@ export interface AdminProductFilters {
   q?: string;
   status?: "DRAFT" | "ACTIVE" | "ARCHIVED";
   categoryId?: string;
+  tag?: string;
   page?: number;
+}
+
+/** Every tag in use with the number of products, most used first. */
+export async function listProductTags(actor: StaffActor): Promise<{ tag: string; count: number }[]> {
+  assertCan(actor, "catalog.view");
+  const rows = await db.$queryRaw<{ tag: string; count: bigint }[]>`
+    SELECT t.tag, COUNT(*) AS count FROM products p CROSS JOIN LATERAL unnest(p.tags) AS t(tag)
+    WHERE p."businessId" = ${actor.businessId} AND p.status::text <> 'ARCHIVED'
+    GROUP BY t.tag ORDER BY count DESC, t.tag LIMIT 200`;
+  return rows.map((r) => ({ tag: r.tag, count: Number(r.count) }));
 }
 
 export async function listAdminProducts(actor: StaffActor, filters: AdminProductFilters) {
@@ -23,6 +34,7 @@ export async function listAdminProducts(actor: StaffActor, filters: AdminProduct
   const where: Prisma.ProductWhereInput = {
     businessId: actor.businessId,
     ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
+    ...(filters.tag ? { tags: { has: filters.tag } } : {}),
     ...(filters.categoryId ? { OR: [{ primaryCategoryId: filters.categoryId }, { categories: { some: { categoryId: filters.categoryId } } }] } : {}),
     ...(q
       ? {
@@ -102,7 +114,10 @@ export interface EditorProduct {
   brandId: string;
   taxClassId: string;
   primaryCategoryId: string;
+  trackingMode: "NONE" | "BATCH_EXPIRY" | "SERIAL";
   baseSku: string;
+  /** Comma separated, as typed. */
+  tags: string;
   returnPolicyNote: string;
   seoTitle: string;
   seoDescription: string;
@@ -208,7 +223,9 @@ export async function getProductEditorData(actor: StaffActor, productId?: string
       brandId: p.brandId ?? "",
       taxClassId: p.taxClassId ?? "",
       primaryCategoryId: p.primaryCategoryId,
+      trackingMode: p.trackingMode,
       baseSku: p.baseSku ?? "",
+      tags: p.tags.join(", "),
       returnPolicyNote: p.returnPolicyNote ?? "",
       seoTitle: p.seoTitle ?? "",
       seoDescription: p.seoDescription ?? "",

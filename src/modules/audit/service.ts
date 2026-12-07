@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { currentCorrelationId } from "@/lib/correlation";
 import { actorAuditFields, type Actor } from "@/modules/identity/actor";
 
 type Tx = Prisma.TransactionClient;
@@ -48,6 +49,7 @@ export async function recordAudit(tx: Tx, actor: Actor, entry: AuditEntry): Prom
       reason: entry.reason ?? null,
       ipAddress: entry.ipAddress ?? null,
       userAgent: entry.userAgent?.slice(0, 500) ?? null,
+      correlationId: await currentCorrelationId(),
     },
   });
 }

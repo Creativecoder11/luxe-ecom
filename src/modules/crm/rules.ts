@@ -71,11 +71,38 @@ export function canMoveTicket(from: TicketStatus, to: TicketStatus): boolean {
 
 export const isTicketOpen = (s: TicketStatus) => s === "OPEN" || s === "PENDING_CUSTOMER";
 
-/** Hours until the first staff reply is due (D-044; owner-configurable later). */
-export const SLA_FIRST_RESPONSE_HOURS: Readonly<Record<TicketPriority, number>> = { URGENT: 4, HIGH: 8, NORMAL: 24, LOW: 72 };
+export type SlaHours = Readonly<Record<TicketPriority, number>>;
 
-export function slaDueAt(priority: TicketPriority, createdAt: Date): Date {
-  return new Date(createdAt.getTime() + SLA_FIRST_RESPONSE_HOURS[priority] * 3_600_000);
+/** Hours until the first staff reply is due (D-044). Defaults; SUPPORT_SLA_HOURS changes them. */
+export const SLA_FIRST_RESPONSE_HOURS: SlaHours = { URGENT: 4, HIGH: 8, NORMAL: 24, LOW: 72 };
+
+/**
+ * Reads "urgent=2,high=6,normal=12,low=48". Whole hours from 1 to 720; a priority left out keeps its default.
+ * A value that is wrong, or that answers a higher priority later than a lower one, is refused as a whole.
+ */
+export function parseSlaHours(raw: string | undefined): { hours: SlaHours; problem: string | null } {
+  const defaults = { hours: SLA_FIRST_RESPONSE_HOURS, problem: null };
+  if (!raw?.trim()) return defaults;
+  const hours: Record<TicketPriority, number> = { ...SLA_FIRST_RESPONSE_HOURS };
+  for (const part of raw.split(",")) {
+    const match = /^\s*(urgent|high|normal|low)\s*=\s*(\d{1,3})\s*$/i.exec(part);
+    const value = Number(match?.[2]);
+    if (!match || value < 1 || value > 720) return { ...defaults, problem: "SUPPORT_SLA_HOURS is not valid, so the default hours are used." };
+    hours[match[1]!.toUpperCase() as TicketPriority] = value;
+  }
+  const ordered = hours.URGENT <= hours.HIGH && hours.HIGH <= hours.NORMAL && hours.NORMAL <= hours.LOW;
+  return ordered ? { hours, problem: null } : { ...defaults, problem: "SUPPORT_SLA_HOURS gives a higher priority more time than a lower one, so the default hours are used." };
+}
+
+export function slaDueAt(priority: TicketPriority, createdAt: Date, hours: SlaHours = SLA_FIRST_RESPONSE_HOURS): Date {
+  return new Date(createdAt.getTime() + hours[priority] * 3_600_000);
+}
+
+const NEXT_PRIORITY: Readonly<Record<TicketPriority, TicketPriority>> = { LOW: "HIGH", NORMAL: "HIGH", HIGH: "URGENT", URGENT: "URGENT" };
+
+/** An escalated ticket is at least high priority, and urgent when it already was. */
+export function escalatedPriority(current: TicketPriority): TicketPriority {
+  return NEXT_PRIORITY[current];
 }
 
 export type SlaState = "met" | "missed" | "breached" | "due_soon" | "on_track" | "not_applicable";
@@ -173,7 +200,8 @@ export function normalizeIdentity(type: IdentityType, raw: string): { ok: true; 
   }
   // Facebook: profile URL or numeric/username id; stored lower-case without query string or trailing slash.
   let fb = value.toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
-  fb = fb.replace(/^https?:\/\/(www\.|m\.|web\.)?(facebook|fb)\.com\//, "");
+  // Staff paste links with or without the scheme: "https://www.facebook.com/x", "facebook.com/x", "m.facebook.com/x".
+  fb = fb.replace(/^(https?:\/\/)?(www\.|m\.|web\.)?(facebook|fb)\.com\//, "");
   if (fb.startsWith("profile.php")) return { ok: false, error: "Paste the profile link with its id or username" };
   return /^[a-z0-9.]{3,80}$/.test(fb) ? { ok: true, value: fb } : { ok: false, error: "Enter a Facebook profile link or username" };
 }
@@ -182,6 +210,13 @@ export function maskEmail(email: string): string {
   const [user, domain] = email.split("@");
   if (!user || !domain) return "•••";
   return `${user.slice(0, 1)}•••@${domain}`;
+}
+
+/** Hides the phone and email in the block the contact form writes above a message (up to the first blank line). */
+export function maskContactBlock(body: string): string {
+  const end = body.indexOf("\n\n");
+  if (end < 0 || !body.startsWith("Name: ")) return body;
+  return body.slice(0, end).replace(/^(Phone|Email): .*$/gm, "$1: •••") + body.slice(end);
 }
 
 // ── Timeline ───────────────────────────────────────────────────────────────

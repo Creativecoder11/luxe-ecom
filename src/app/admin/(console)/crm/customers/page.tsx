@@ -1,9 +1,11 @@
+import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccessDenied } from "@/components/admin/access-denied";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
+import { buttonVariants } from "@/components/ui/button";
 import { Badge, Card, EmptyState } from "@/components/ui/display";
 import { Input, Select } from "@/components/ui/form-controls";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
@@ -25,9 +27,14 @@ async function Customers({ searchParams }: { searchParams: Promise<Record<string
   if (!can(actor, "customers.view")) return <AccessDenied permission="customers.view" />;
   const filters = { q: first(sp.q), tag: first(sp.tag), page: Number(first(sp.page) ?? 1) || 1 };
   const r = await listCustomers(actor, filters);
+  const exportHref = `/admin/crm/customers/export?${new URLSearchParams({ q: filters.q ?? "", tag: filters.tag ?? "" })}`;
   return (
     <>
-      <AdminPageHeader title="Customers" description={`${r.total} customer${r.total === 1 ? "" : "s"}. One record per mobile number: website, Facebook and phone orders all land on the same customer.`} />
+      <AdminPageHeader
+        title="Customers"
+        description={`${r.total} customer${r.total === 1 ? "" : "s"}. One record per mobile number: website, Facebook and phone orders all land on the same customer.`}
+        actions={can(actor, "customers.export") ? <a href={exportHref} className={buttonVariants({ variant: "outline" })}><Download aria-hidden="true" /> Export CSV</a> : undefined}
+      />
       <Card className="mb-4 p-3">
         <form className="flex flex-wrap items-center gap-2 text-sm" role="search" aria-label="Search customers">
           <label htmlFor="cu-q" className="sr-only">Search</label>

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { DomainError } from "@/lib/errors";
+import { bundleAvailability, loadBundleStock } from "./stock-lines";
 
 type Tx = Prisma.TransactionClient;
 
@@ -9,7 +10,7 @@ export class InsufficientStockError extends DomainError {
   }
 }
 
-export type MovementType = "OPENING_BALANCE" | "RECEIPT" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "DAMAGE" | "RESERVE" | "RELEASE" | "SALE" | "RETURN_RESTOCK";
+export type MovementType = "OPENING_BALANCE" | "RECEIPT" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "DAMAGE" | "RESERVE" | "RELEASE" | "SALE" | "RETURN_RESTOCK" | "TRANSFER_OUT" | "TRANSFER_IN" | "PRODUCTION_CONSUME" | "PRODUCTION_OUTPUT";
 
 export interface MovementInput {
   businessId: string;
@@ -92,9 +93,15 @@ export async function getAvailability(client: PrismaClient | Tx, businessId: str
   const warehouseId = await getDefaultWarehouseId(client, businessId);
   const variants = await client.productVariant.findMany({
     where: { id: { in: [...variantIds] }, businessId },
-    select: { id: true, trackInventory: true, stock: { where: { warehouseId }, select: { onHand: true, reserved: true } } },
+    select: { id: true, trackInventory: true, product: { select: { productType: true } }, stock: { where: { warehouseId }, select: { onHand: true, reserved: true } } },
   });
+  // Bundles are stocked as their components; bundle rows are read only when there is a bundle.
+  const bundles = await loadBundleStock(client, variants.filter((v) => v.product.productType === "BUNDLE").map((v) => v.id), warehouseId);
   for (const v of variants) {
+    if (v.product.productType === "BUNDLE") {
+      out.set(v.id, bundleAvailability(bundles.get(v.id) ?? []));
+      continue;
+    }
     const onHand = v.stock[0]?.onHand ?? 0;
     const reserved = v.stock[0]?.reserved ?? 0;
     out.set(v.id, { trackInventory: v.trackInventory, onHand, reserved, available: v.trackInventory ? onHand - reserved : Number.POSITIVE_INFINITY });

@@ -17,6 +17,8 @@
     "test:integration": "tsx scripts/prepare-test-db.ts && vitest run --project integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "build:offline": "tsx scripts/build-check.ts",
+    "verify:test-db": "tsx scripts/verify-test-db.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
@@ -25,7 +27,8 @@
     "postinstall": "prisma generate",
     "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
     "staff:promote": "tsx scripts/promote-staff.ts",
-    "db:seed:catalog": "tsx --conditions=react-server prisma/seed-catalog.ts"
+    "db:seed:catalog": "tsx --conditions=react-server prisma/seed-catalog.ts",
+    "worker": "tsx --conditions=react-server src/jobs/worker.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.0",
@@ -33,6 +36,7 @@
     "better-auth": "1.7.7",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "harfbuzzjs": "1.6.4",
     "lucide-react": "1.55.0",
     "next": "16.4.6",
     "pino": "10.4.0",

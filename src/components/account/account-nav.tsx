@@ -5,12 +5,13 @@ import { usePathname } from "next/navigation";
 import { accountSections } from "@/config/modules";
 import { cn } from "@/lib/utils/cn";
 
-export function AccountNav() {
+/** `show` lists the optional sections this customer may use. */
+export function AccountNav({ show = [] }: { show?: readonly string[] }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Account" className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
       <ul className="flex gap-1 lg:flex-col">
-        {accountSections.map((section) => {
+        {accountSections.filter((s) => !s.optional || show.includes(s.href)).map((section) => {
           const active = pathname === section.href;
           return (
             <li key={section.href}>

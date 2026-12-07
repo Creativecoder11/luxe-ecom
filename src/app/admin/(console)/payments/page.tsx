@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { AccessDenied } from "@/components/admin/access-denied";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
-import { Card, EmptyState } from "@/components/ui/display";
+import { buttonVariants } from "@/components/ui/button";
+import { Badge, Card, EmptyState } from "@/components/ui/display";
 import { Input, Select } from "@/components/ui/form-controls";
 import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
@@ -12,7 +13,9 @@ import { formatMoney } from "@/lib/money";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "@/modules/orders/labels";
+import { listGatewayStates } from "@/modules/payments/gateway-admin.service";
 import { listPayments } from "@/modules/payments/payment.service";
+import { PROVIDER_STATUS_LABEL, PROVIDER_STATUS_TONE } from "@/modules/shipments/labels";
 import { Pager } from "../pager";
 
 export const metadata: Metadata = { title: "Payments" };
@@ -37,10 +40,26 @@ async function Payments({ searchParams }: { searchParams: Promise<Record<string,
   const actor = await requireStaff();
   if (!can(actor, "payments.view")) return <AccessDenied permission="payments.view" />;
   const filters = { status: first(sp.status), q: first(sp.q), page: Number(first(sp.page) ?? 1) || 1 };
-  const r = await listPayments(actor, filters);
+  const [r, gateways] = await Promise.all([listPayments(actor, filters), listGatewayStates(actor)]);
   return (
     <>
-      <AdminPageHeader title="Payments" description="Cash on Delivery from shipment to remittance. Record collection on each order's page. Online gateways arrive with provider approval (Release 2)." />
+      <AdminPageHeader title="Payments" description="Cash on Delivery from shipment to remittance. Record collection on each order's page." actions={<>{can(actor, "payments.reconcile") ? <Link href="/admin/payments/gateway" className={buttonVariants({ variant: "outline" })}>Online payments</Link> : null}<Link href="/admin/payments/refunds" className={buttonVariants({ variant: "outline" })}>Refunds</Link></>} />
+      <Card className="mb-4 space-y-2 p-4 text-sm">
+        <p className="font-medium">Online gateways</p>
+        <ul className="space-y-1">
+          {gateways.map((g) => (
+            <li key={g.code} className="flex flex-wrap items-center gap-2">
+              <span>{g.name}</span>
+              <Badge tone={PROVIDER_STATUS_TONE[g.status]}>{PROVIDER_STATUS_LABEL[g.status]}</Badge>
+              <span className="text-xs text-muted-foreground">
+                {g.reason ? `${g.reason} ` : ""}
+                {g.missingEnv.length ? <>Missing: <span className="font-mono break-all">{g.missingEnv.join(", ")}</span>. </> : null}
+                {g.lastCheckAt ? `Last check ${formatDateTime(g.lastCheckAt)}.` : "Never checked."}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Card>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="COD outstanding" value={formatMoney(r.summary.outstandingMinor)} hint={`in the field · ${formatMoney(r.summary.unpaidMinor)} on unshipped orders`} />
         <Stat label="With the courier" value={formatMoney(r.summary.withCourierMinor)} hint="shipped, cash not collected yet" />
@@ -61,7 +80,7 @@ async function Payments({ searchParams }: { searchParams: Promise<Record<string,
       </Card>
       <Card>
         {r.rows.length === 0 ? (
-          <EmptyState title="No payments match" className="m-4" />
+          <EmptyState title={filters.q || filters.status ? "No payments match" : "No payments yet"} description={filters.q || filters.status ? "Try different filters." : "Each order's payment appears here once the order is placed."} className="m-4" />
         ) : (
           <Table>
             <THead><tr><Th>Order</Th><Th>Customer</Th><Th>Order status</Th><Th>Payment</Th><Th>Amount</Th><Th>Collected</Th><Th>Remitted</Th><Th>Reference</Th></tr></THead>

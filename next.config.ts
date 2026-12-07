@@ -35,7 +35,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
-  serverExternalPackages: ["pino"],
+  // harfbuzzjs loads its .wasm file from its own folder, so it must not be bundled (invoice PDFs, D-083).
+  serverExternalPackages: ["pino", "harfbuzzjs"],
   experimental: {
     agentUpgrade: "security",
   },
@@ -55,6 +56,8 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingIncludes: {
     "/media/**": ["./storage/uploads/**/*"],
+    // Fonts read at run time by the invoice PDF route (D-083).
+    "/admin/invoices/**": ["./assets/fonts/**/*"],
   },
   async headers() {
     return [

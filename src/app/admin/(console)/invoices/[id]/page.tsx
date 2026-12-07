@@ -1,9 +1,11 @@
+import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AccessDenied } from "@/components/admin/access-denied";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
+import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/display";
 import { NotFoundError } from "@/lib/errors";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -28,11 +30,19 @@ async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
   const credited = invoice.creditNotes.reduce((n, c) => n + c.amountMinor, 0);
   return (
     <>
-      <div className="mb-4 flex items-center justify-between print:hidden">
-        <Link href={`/admin/orders/${invoice.order.id}`} className="text-sm text-muted-foreground hover:underline">← Order {invoice.order.number}</Link>
-        <PrintButton />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <nav aria-label="Related records" className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          <Link href="/admin/invoices" className="hover:underline">← All invoices</Link>
+          {can(actor, "orders.view") ? <Link href={`/admin/orders/${invoice.order.id}`} className="hover:underline">Order {invoice.order.number}</Link> : null}
+          {can(actor, "customers.view") ? <Link href={`/admin/crm/customers/${invoice.order.customerId}`} className="hover:underline">Customer</Link> : null}
+          {can(actor, "payments.view") ? <Link href={`/admin/payments?q=${encodeURIComponent(invoice.order.number)}`} className="hover:underline">Payments</Link> : null}
+        </nav>
+        <span className="flex gap-2">
+          <a href={`/admin/invoices/${invoice.id}/pdf`} className={buttonVariants({ variant: "outline", size: "sm" })} download><Download /> Download PDF</a>
+          <PrintButton />
+        </span>
       </div>
-      <Card className="mx-auto max-w-3xl p-8 print:max-w-none print:border-0 print:p-0 print:shadow-none">
+      <Card className="mx-auto max-w-3xl p-4 sm:p-8 print:max-w-none print:border-0 print:p-0 print:shadow-none">
         <header className="flex flex-wrap items-start justify-between gap-6 border-b border-border pb-6">
           <div>
             <p className="text-2xl font-bold">{s.seller.name}</p>
@@ -61,6 +71,7 @@ async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
             <p className="text-muted-foreground">Prices {s.pricesIncludeTax ? "include" : "exclude"} VAT</p>
           </div>
         </section>
+        <div className="overflow-x-auto print:overflow-visible">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted-foreground uppercase">
@@ -79,6 +90,7 @@ async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
             ))}
           </tbody>
         </table>
+        </div>
         <dl className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
           <div className="flex justify-between"><dt>Subtotal</dt><dd className="tabular-nums">{m(s.subtotalMinor)}</dd></div>
           {s.discountMinor ? <div className="flex justify-between"><dt>Discount</dt><dd className="tabular-nums">−{m(s.discountMinor)}</dd></div> : null}
@@ -92,7 +104,7 @@ async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
           <section className="mt-8 border-t border-border pt-4 text-sm">
             <h2 className="font-semibold">Credit notes</h2>
             <ul className="mt-2 space-y-1">
-              {invoice.creditNotes.map((c) => <li key={c.id}><span className="font-mono">{c.number}</span> · {m(c.amountMinor)} · {c.reason} · {formatDateTime(c.issuedAt)}</li>)}
+              {invoice.creditNotes.map((c) => <li key={c.id}><span className="font-mono">{c.number}</span> · {m(c.amountMinor)} · {c.reason} · {formatDateTime(c.issuedAt)}{c.returnId && can(actor, "returns.manage") ? <Link href={`/admin/returns/${c.returnId}`} className="ml-1 underline print:hidden">Open return</Link> : null}</li>)}
             </ul>
           </section>
         ) : null}

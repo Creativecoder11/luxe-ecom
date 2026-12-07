@@ -4,7 +4,15 @@ import { refresh, updateTag } from "next/cache";
 import { formToObject, keepValues, runAction, type ActionResult } from "@/lib/actions";
 import { STORE_POLICY_TAG } from "@/modules/content/storefront-data";
 import { requireStaff } from "@/modules/identity/session";
-import { deleteShippingZone, saveShippingZone, saveTaxClass, updateCommerceSettings } from "@/modules/settings/commerce.service";
+import { deleteShippingZone, saveShippingZone, saveTaxClass, updateCommerceSettings, updateOperationsSettings } from "@/modules/settings/commerce.service";
+import { updateBusinessIdentity } from "@/modules/settings/identity.service";
+
+export async function saveBusinessIdentityAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(() => updateBusinessIdentity(actor, formToObject(form)), { message: "Saved. New invoices use these details; issued invoices do not change." });
+  if (result.ok) settingsChanged();
+  return keepValues(result, form, ["storeName", "legalName", "supportEmail", "supportPhone", "returnWindowDays"]);
+}
 
 /** Storefront shipping page and footer show delivery/COD settings. */
 function settingsChanged() {
@@ -30,6 +38,21 @@ export async function saveCommerceSettingsAction(_prev: ActionResult | null, for
   );
   if (result.ok) settingsChanged();
   return keepValues(result, form, ["vatRegistrationNumber", "codMaxOrder", "lowStockThreshold"]);
+}
+
+export async function saveOperationsSettingsAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(
+    () =>
+      updateOperationsSettings(actor, {
+        stuckShipmentDays: form.get("stuckShipmentDays"),
+        reservationExpiryEnabled: bool(form, "reservationExpiryEnabled"),
+        reservationExpiryHours: form.get("reservationExpiryHours"),
+      }),
+    { message: "Saved. The worker applies these on its next run." },
+  );
+  if (result.ok) refresh();
+  return keepValues(result, form, ["stuckShipmentDays", "reservationExpiryHours"]);
 }
 
 export async function saveTaxClassAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {

@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import { DomainError, ValidationError } from "@/lib/errors";
 import { RETAIL_PRICE_LIST } from "@/modules/catalog/defaults";
 import { applyProductDiscount } from "@/modules/catalog/discount";
+import { DEFAULT_COMBINATION_KEY } from "@/modules/catalog/variants";
 import { couponRule, CouponError, findUsableCoupon, normalizeCouponCode } from "@/modules/checkout/coupon.service";
 import { priceOrder, type PricingResult, type ZoneRule } from "@/modules/checkout/pricing";
 import { getAvailability } from "@/modules/inventory/ledger";
@@ -38,7 +39,8 @@ async function purchasableVariant(client: Client, businessId: string, variantId:
 export async function getOrCreateCart(businessId: string, token: string | null, userId: string | null) {
   if (token) {
     const existing = await db.cart.findUnique({ where: { token } });
-    if (existing && existing.businessId === businessId) {
+    // A cart that belongs to an account is not taken over by a guest or another account on the same browser.
+    if (existing && existing.businessId === businessId && (existing.userId === null || existing.userId === userId)) {
       if (userId && existing.userId !== userId) await db.cart.update({ where: { id: existing.id }, data: { userId } });
       return existing;
     }
@@ -87,7 +89,7 @@ export async function removeCartCoupon(cartId: string) {
 /** Moves a guest cart's items into the signed-in user's cart (quantities summed, capped). */
 export async function mergeCartsForUser(businessId: string, token: string, userId: string) {
   const guest = await db.cart.findUnique({ where: { token }, include: { items: true } });
-  if (!guest || guest.businessId !== businessId) return;
+  if (!guest || guest.businessId !== businessId || (guest.userId !== null && guest.userId !== userId)) return;
   const others = await db.cart.findMany({ where: { businessId, userId, id: { not: guest.id } }, include: { items: true }, orderBy: { updatedAt: "desc" } });
   await db.$transaction(async (tx) => {
     for (const other of others) {
@@ -202,7 +204,7 @@ export async function getCartView(
       productId: v.product.id,
       slug: v.product.slug,
       productTitle: v.product.title,
-      variantTitle: v.product.productType === "SIMPLE" ? null : v.title,
+      variantTitle: v.product.productType === "SIMPLE" || v.combinationKey === DEFAULT_COMBINATION_KEY ? null : v.title,
       sku: v.sku,
       imageKey: v.product.media[0]?.storageKey ?? null,
       unitPriceMinor,

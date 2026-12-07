@@ -27,6 +27,11 @@ const PAYMENT_SHORT: Record<string, { label: string; className: string }> = {
   REMITTED: { label: "Paid", className: "text-success" },
   FAILED_COLLECTION: { label: "Not collected", className: "text-danger" },
   VOID: { label: "Void", className: "text-muted-foreground" },
+  INITIATED: { label: "Started", className: "text-warning" },
+  PENDING: { label: "Pending", className: "text-warning" },
+  PAID: { label: "Paid", className: "text-success" },
+  FAILED: { label: "Failed", className: "text-danger" },
+  REFUNDED: { label: "Refunded", className: "text-muted-foreground" },
 };
 
 /** Compact status names for the list badges; the full ORDER_STATUS_LABEL is kept as the tooltip. */
@@ -107,20 +112,22 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
     date: first(sp.date),
     minTotal: first(sp.min),
     maxTotal: first(sp.max),
+    assigned: first(sp.assigned),
+    risk: first(sp.risk),
     sort: first(sp.sort),
     dir: first(sp.dir),
     page: Number(first(sp.page) ?? 1) || 1,
     pageSize: Number(first(sp.size)) || ADMIN_ORDERS_PAGE_SIZE,
   };
   const result = await listAdminOrders(actor, filters);
-  const params = { q: filters.q, status: filters.status, payment: filters.paymentStatus, date: filters.date, min: filters.minTotal, max: filters.maxTotal, sort: filters.sort, dir: filters.dir, size: result.pageSize === ADMIN_ORDERS_PAGE_SIZE ? undefined : String(result.pageSize) };
+  const params = { q: filters.q, status: filters.status, payment: filters.paymentStatus, date: filters.date, min: filters.minTotal, max: filters.maxTotal, assigned: filters.assigned, risk: filters.risk, sort: filters.sort, dir: filters.dir, size: result.pageSize === ADMIN_ORDERS_PAGE_SIZE ? undefined : String(result.pageSize) };
   const query = (overrides: Record<string, string | undefined>, base = "/admin/orders") => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...params, ...overrides })) if (v) p.set(k, v);
     const s = p.toString();
     return `${base}${s ? `?${s}` : ""}`;
   };
-  const filtered = Boolean(filters.q || filters.status || filters.paymentStatus || filters.date || filters.minTotal || filters.maxTotal);
+  const filtered = Boolean(filters.q || filters.status || filters.paymentStatus || filters.date || filters.minTotal || filters.maxTotal || filters.assigned || filters.risk);
   const activeSort = (filters.sort as AdminOrderSort | undefined) ?? "date";
   const activeDir = filters.dir === "asc" ? "asc" : "desc";
   const sortHeader = (key: AdminOrderSort, label: string, className?: string) => {
@@ -193,6 +200,18 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
               {Object.keys(ORDER_STATUS_LABEL).map((s) => <option key={s} value={s}>{ORDER_STATUS_LABEL[s]}</option>)}
             </Select>
           </label>
+          <label className="sr-only" htmlFor="order-assigned">Assignment</label>
+          <Select id="order-assigned" name="assigned" defaultValue={filters.assigned ?? ""} className="h-9 w-40">
+            <option value="">Any assignee</option>
+            <option value="me">Assigned to me</option>
+            {can(actor, "orders.assign") ? <option value="none">Not assigned</option> : null}
+          </Select>
+          <label className="sr-only" htmlFor="order-risk">Risk flags</label>
+          <Select id="order-risk" name="risk" defaultValue={filters.risk ?? ""} className="h-9 w-40">
+            <option value="">Any risk</option>
+            <option value="OPEN">Open risk flag</option>
+            <option value="CONFIRMED">Confirmed risk</option>
+          </Select>
           <label className="flex items-center gap-2 text-muted-foreground" title={COURIER_GATE}>
             Courier
             <Select disabled defaultValue="" className="h-9 w-32">
@@ -238,7 +257,7 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
           }
         >
           {result.rows.length === 0 ? (
-            <EmptyState title={filtered ? "No orders match" : "No orders yet"} description={filtered ? "Try different filters." : undefined} className="m-4" />
+            <EmptyState title={filtered ? "No orders match" : "No orders yet"} description={filtered ? "Try different filters." : "Website orders appear here. Phone and Facebook orders are entered with New Order."} action={filtered ? <Link href="/admin/orders" className={buttonVariants({ variant: "outline", size: "sm" })}>Clear filters</Link> : undefined} className="m-4" />
           ) : (
             <Table className="[&_td]:px-2 [&_th]:px-2 [&_th]:text-[13px] [&_th]:font-medium [&_th]:tracking-normal [&_th]:normal-case">
               <THead className="bg-transparent">
@@ -268,12 +287,16 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
                         <div className="flex items-center gap-2.5">
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-sunken text-xs font-semibold text-muted-foreground" aria-hidden="true">{initials(o.contactName)}</span>
                           <div className="min-w-0">
-                            <p className="truncate font-medium">{o.contactName}</p>
+                            <p className="truncate font-medium">{can(actor, "customers.view") ? <Link href={`/admin/crm/customers/${o.customerId}`} className="hover:underline">{o.contactName}</Link> : o.contactName}</p>
                             <p className="text-xs text-muted-foreground tabular-nums">{o.contactPhoneDisplay}</p>
                           </div>
                         </div>
                       </Td>
-                      <Td><Badge tone={ORDER_STATUS_TONE[o.status] ?? "neutral"} title={ORDER_STATUS_LABEL[o.status]}>{STATUS_SHORT[o.status] ?? ORDER_STATUS_LABEL[o.status]}</Badge></Td>
+                      <Td>
+                        <Badge tone={ORDER_STATUS_TONE[o.status] ?? "neutral"} title={ORDER_STATUS_LABEL[o.status]}>{STATUS_SHORT[o.status] ?? ORDER_STATUS_LABEL[o.status]}</Badge>
+                        {o.risk ? <Badge tone={o.risk === "CONFIRMED" ? "danger" : "warning"} className="ml-1">{o.risk === "CONFIRMED" ? "Risk confirmed" : "Risk flag"}</Badge> : null}
+                        {o.assigneeName ? <p className="mt-0.5 max-w-32 truncate text-xs text-muted-foreground" title={`Assigned to ${o.assigneeName}`}>{o.assigneeName}</p> : null}
+                      </Td>
                       <Td>
                         {o.courierName ? (
                           <span className="block max-w-32 truncate text-xs" title={`${o.courierName} · ${o.trackingCode ?? ""}`}>{o.courierName}<span className="block font-mono text-muted-foreground">{o.trackingCode}</span></span>
@@ -293,7 +316,7 @@ async function Orders({ searchParams }: Pick<PageProps<"/admin/orders">, "search
                       <Td className="print:hidden">
                         <div className="flex items-center justify-center gap-0.5">
                           <Link href={`/admin/orders/${o.id}`} title="View and update order" aria-label={`Open order ${o.number}`} className={cn(iconButton, "bg-info-soft text-info hover:opacity-80")}><Eye aria-hidden="true" /></Link>
-                          {o.invoice ? (
+                          {o.invoice && !can(actor, "invoices.view") ? null : o.invoice ? (
                             <Link href={`/admin/invoices/${o.invoice.id}`} title="Invoice" aria-label={`Invoice for ${o.number}`} className={cn(iconButton, "bg-surface-muted text-foreground hover:opacity-80")}><FileText aria-hidden="true" /></Link>
                           ) : (
                             <span title="No invoice issued yet" className={cn(iconButton, "bg-surface-muted text-foreground opacity-40")}><FileText aria-hidden="true" /><span className="sr-only">No invoice yet</span></span>

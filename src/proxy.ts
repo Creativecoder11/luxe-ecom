@@ -1,6 +1,7 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
 import { isKnownShellPath, PUBLIC_ADMIN_PATHS } from "@/config/modules";
+import { REQUEST_ID_HEADER } from "@/lib/correlation-id";
 
 /**
  * Runs before rendering:
@@ -27,7 +28,10 @@ export function proxy(request: NextRequest) {
       return NextResponse.redirect(login);
     }
   }
-  return NextResponse.next();
+  // One id per request, so every audit entry it writes can be found together. A client's own value is replaced.
+  const headers = new Headers(request.headers);
+  headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
+  return NextResponse.next({ request: { headers } });
 }
 // tere name pe tatto baniyaga mere pith pe
 

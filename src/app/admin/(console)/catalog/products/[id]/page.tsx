@@ -8,16 +8,24 @@ import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { Alert, Badge } from "@/components/ui/display";
+import { DISTRICTS, DIVISIONS } from "@/lib/bd-geo";
 import { NotFoundError } from "@/lib/errors";
 import { getProductEditorData } from "@/modules/catalog/admin-queries";
 import { listProductMedia } from "@/modules/catalog/media.service";
+import { getRestrictionForEdit } from "@/modules/catalog/restriction.service";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
 import { ProductLifecycleActions, type LifecycleButton } from "../product-actions";
 import { MediaManager } from "../media-manager";
 import { ProductEditor } from "../product-editor";
+import { RestrictionCard } from "../restriction-card";
 
 export const metadata: Metadata = { title: "Edit product" };
+
+const districtGroups = DIVISIONS.map((division) => ({
+  division,
+  options: DISTRICTS.filter((d) => d.division === division).map((d) => ({ code: d.code, name: d.name })),
+}));
 
 async function EditProduct({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: PageProps<"/admin/catalog/products/[id]">["searchParams"] }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
@@ -29,6 +37,7 @@ async function EditProduct({ params, searchParams }: { params: Promise<{ id: str
   });
   const product = data.product!;
   const media = await listProductMedia(actor, product.id);
+  const restriction = await getRestrictionForEdit(actor, product.id);
 
   const buttons: LifecycleButton[] = [];
   if (product.status === "DRAFT" && can(actor, "catalog.publish")) buttons.push({ action: "publish", label: "Publish", variant: "primary" });
@@ -70,6 +79,11 @@ async function EditProduct({ params, searchParams }: { params: Promise<{ id: str
           canEdit={can(actor, "catalog.update") && product.status !== "ARCHIVED"}
         />
       </div>
+      {restriction ? (
+        <div className="mb-6">
+          <RestrictionCard owner={{ productId: product.id }} districts={districtGroups} value={restriction} canEdit={can(actor, "catalog.update") && product.status !== "ARCHIVED"} />
+        </div>
+      ) : null}
       <ProductEditor {...data} canEdit={can(actor, "catalog.update")} />
     </>
   );

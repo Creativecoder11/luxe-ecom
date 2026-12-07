@@ -9,6 +9,8 @@ export function safeRedirectPath(value: unknown, fallback = "/account"): string 
   try {
     const url = new URL(value, "http://local.invalid");
     if (url.origin !== "http://local.invalid") return fallback;
+    // "/.//evil" normalizes to "//evil", so the result is checked again.
+    if (url.pathname.startsWith("//") || url.pathname.startsWith("/admin")) return fallback;
     return `${url.pathname}${url.search}`;
   } catch {
     return fallback;

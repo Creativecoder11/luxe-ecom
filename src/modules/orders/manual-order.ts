@@ -15,8 +15,14 @@ import { orderDateKey } from "@/modules/checkout/checkout.service";
 import { priceOrder } from "@/modules/checkout/pricing";
 import { resolveOrderCustomer } from "@/modules/customers/customer.service";
 import { assertCan, type StaffActor } from "@/modules/identity/actor";
+import { isAssignedOnly } from "@/modules/identity/scope";
 import { applyMovement, getAvailability, getDefaultWarehouseId, InsufficientStockError } from "@/modules/inventory/ledger";
+import { expandStockLines, loadStockComposition, unitCostOf } from "@/modules/inventory/stock-lines";
+import { blockedTitles } from "@/modules/catalog/restriction-rules";
+import { getProductRestrictions } from "@/modules/catalog/restriction.service";
+import { DEFAULT_COMBINATION_KEY } from "@/modules/catalog/variants";
 import { getCommerceSettings, resolveZone } from "@/modules/settings/commerce.service";
+import { assignCreatedOrderTx } from "./assignment.service";
 import { ORDER_STATUS_LABEL } from "./labels";
 
 /** Channels staff can enter by hand (FR-ORD-01). Website orders only come from checkout. */
@@ -67,6 +73,7 @@ export async function listOrderableVariants(actor: StaffActor) {
       id: true,
       sku: true,
       title: true,
+      combinationKey: true,
       prices: { where: { priceList: { code: RETAIL_PRICE_LIST } }, select: { amountMinor: true, compareAtMinor: true } },
       product: { select: { title: true, productType: true, discountType: true, discountValue: true, discountStartsAt: true, discountEndsAt: true } },
     },
@@ -78,7 +85,7 @@ export async function listOrderableVariants(actor: StaffActor) {
     return {
       id: v.id,
       sku: v.sku,
-      label: v.product.productType === "SIMPLE" ? v.product.title : `${v.product.title} · ${v.title}`,
+      label: v.product.productType === "SIMPLE" || v.combinationKey === DEFAULT_COMBINATION_KEY ? v.product.title : `${v.product.title} · ${v.title}`,
       priceMinor: price.unitPriceMinor,
       available: s && s.trackInventory ? Math.max(0, s.available) : null,
     };
@@ -94,6 +101,8 @@ export async function listOrderableVariants(actor: StaffActor) {
 export async function createManualOrder(actor: StaffActor, raw: unknown): Promise<{ id: string; number: string; existing: boolean }> {
   assertCan(actor, "orders.create");
   const input = manualOrderSchema.parse(raw);
+  // Entering an order as confirmed is confirming it.
+  if (input.confirmNow) assertCan(actor, "orders.update");
   const businessId = actor.businessId;
 
   const previous = await db.order.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true, number: true, businessId: true } });
@@ -151,8 +160,16 @@ export async function createManualOrder(actor: StaffActor, raw: unknown): Promis
     throw new ValidationError(`Cash on Delivery is limited to ${formatMoney(settings.codMaxOrderMinor)} per order.`, { items: "Over the COD limit" });
   }
   const priced = new Map(pricing.lines.map((l) => [l.key, l]));
+  const sold = lines.map((l) => ({ variantId: l.variant.id, productId: l.variant.product.id, productTitle: l.variant.product.title, quantity: l.quantity }));
+  const blocked = blockedTitles(sold, await getProductRestrictions(businessId, sold.map((l) => l.productId)), district.code);
+  if (blocked.length) throw new ValidationError(`These items cannot be delivered to ${district.name}: ${blocked.join(", ")}.`, { district: "Some items cannot be delivered here" });
+  // Stock is held on component variants (a bundle is sold as one unit and stocked as its components).
+  const composition = await loadStockComposition(db, businessId, sold.map((l) => l.variantId));
+  const stockLines = expandStockLines(sold, composition);
   const warehouseId = await getDefaultWarehouseId(db, businessId);
   const status = input.confirmNow ? "CONFIRMED" : "PENDING_CONFIRMATION";
+  // Read before the transaction; true only once the staff-scope table exists.
+  const assignToSelf = await isAssignedOnly(actor);
   const sourceLabel = input.source === "FACEBOOK_MANUAL" ? "Facebook" : input.source === "PHONE" ? "phone" : "another channel";
 
   try {
@@ -193,7 +210,7 @@ export async function createManualOrder(actor: StaffActor, raw: unknown): Promis
                 variantId: l.variant.id,
                 productId: l.variant.product.id,
                 productTitle: l.variant.product.title,
-                variantTitle: l.variant.product.productType === "SIMPLE" ? "" : l.variant.title,
+                variantTitle: l.variant.product.productType === "SIMPLE" || l.variant.combinationKey === DEFAULT_COMBINATION_KEY ? "" : l.variant.title,
                 sku: l.variant.sku,
                 options: Object.fromEntries(l.variant.options.map((o) => [o.attribute.label, o.option.label])),
                 unitPriceMinor: l.unitPriceMinor,
@@ -202,7 +219,7 @@ export async function createManualOrder(actor: StaffActor, raw: unknown): Promis
                 taxRateBasisPoints: l.taxRateBasisPoints,
                 taxMinor: p.taxMinor,
                 lineTotalMinor: p.lineTotalMinor,
-                unitCostMinor: l.variant.costMinor,
+                unitCostMinor: unitCostOf(composition.get(l.variant.id)!),
               };
             }),
           },
@@ -216,22 +233,21 @@ export async function createManualOrder(actor: StaffActor, raw: unknown): Promis
         },
       });
 
-      const short: string[] = [];
-      const availability = await getAvailability(tx, businessId, lines.map((l) => l.variant.id));
-      for (const l of lines) {
-        if (!availability.get(l.variant.id)?.trackInventory) continue;
+      const short = new Set<string>();
+      for (const s of stockLines) {
         try {
-          await applyMovement(tx, { businessId, warehouseId, variantId: l.variant.id, type: "RESERVE", onHandDelta: 0, reservedDelta: l.quantity, sourceType: "Order", sourceId: order.id, actor: { type: "STAFF", id: actor.userId } });
-          await tx.stockReservation.create({ data: { orderId: order.id, variantId: l.variant.id, warehouseId, quantity: l.quantity } });
+          await applyMovement(tx, { businessId, warehouseId, variantId: s.variantId, type: "RESERVE", onHandDelta: 0, reservedDelta: s.quantity, sourceType: "Order", sourceId: order.id, actor: { type: "STAFF", id: actor.userId } });
+          await tx.stockReservation.create({ data: { orderId: order.id, variantId: s.variantId, warehouseId, quantity: s.quantity } });
         } catch (error) {
-          if (error instanceof InsufficientStockError) short.push(`${l.variant.sku} (${l.variant.product.title})`);
-          else throw error;
+          if (!(error instanceof InsufficientStockError)) throw error;
+          for (const l of lines) if (s.soldVariantIds.includes(l.variant.id)) short.add(`${l.variant.sku} (${l.variant.product.title})`);
         }
       }
-      if (short.length) throw new ValidationError(`Not enough stock for: ${short.join(", ")}.`, { items: "Not enough stock" });
+      if (short.size) throw new ValidationError(`Not enough stock for: ${[...short].join(", ")}.`, { items: "Not enough stock" });
 
       await tx.outboxEvent.create({ data: { businessId, type: "order.placed", payload: { orderId: order.id, number, source: input.source }, idempotencyKey: `order.placed:${order.id}` } });
       await recordAudit(tx, actor, { action: "order.created_manual", entityType: "Order", entityId: order.id, after: { number, source: input.source, totalMinor: pricing.totalMinor, status } });
+      if (assignToSelf) await assignCreatedOrderTx(tx, actor, order.id);
       return { id: order.id, number, existing: false };
     }, HEAVY_TRANSACTION);
   } catch (error) {

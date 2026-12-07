@@ -7,14 +7,22 @@ import { AdminPageHeader } from "@/components/admin/page-header";
 import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { Badge, Card, EmptyState } from "@/components/ui/display";
+import { DISTRICTS, DIVISIONS } from "@/lib/bd-geo";
 import { cn } from "@/lib/utils/cn";
 import { listAttributes } from "@/modules/catalog/attribute.service";
 import { getCategory, listCategoryTree } from "@/modules/catalog/category.service";
+import { getCategoryRestrictionForEdit } from "@/modules/catalog/restriction.service";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
+import { RestrictionCard } from "../products/restriction-card";
 import { CategoryEditor, type CategoryFormValue } from "./category-editor";
 
 export const metadata: Metadata = { title: "Categories" };
+
+const districtGroups = DIVISIONS.map((division) => ({
+  division,
+  options: DISTRICTS.filter((d) => d.division === division).map((d) => ({ code: d.code, name: d.name })),
+}));
 
 async function Categories({ searchParams }: Pick<PageProps<"/admin/catalog/categories">, "searchParams">) {
   const actor = await requireStaff();
@@ -24,6 +32,7 @@ async function Categories({ searchParams }: Pick<PageProps<"/admin/catalog/categ
   const creating = sp.new !== undefined;
   const [tree, attributes] = await Promise.all([listCategoryTree(actor), listAttributes(actor)]);
   const editing = editId && tree.some((c) => c.id === editId) ? await getCategory(actor, editId) : null;
+  const restriction = editing ? await getCategoryRestrictionForEdit(actor, editing.id) : null;
   const canWrite = editing ? can(actor, "catalog.update") : can(actor, "catalog.create");
 
   const value: CategoryFormValue | null = editing
@@ -72,7 +81,7 @@ async function Categories({ searchParams }: Pick<PageProps<"/admin/catalog/categ
             </ul>
           )}
         </Card>
-        <div>
+        <div className="min-w-0 space-y-6">
           {value && canWrite ? (
             <CategoryEditor
               key={value.id ?? "new"}
@@ -84,6 +93,7 @@ async function Categories({ searchParams }: Pick<PageProps<"/admin/catalog/categ
           ) : (
             <EmptyState title="Select a category" description="Choose a category to edit its details and attribute template." />
           )}
+          {editing && restriction && canWrite ? <RestrictionCard key={`restriction-${editing.id}`} owner={{ categoryId: editing.id }} districts={districtGroups} value={restriction} canEdit /> : null}
         </div>
       </div>
     </>

@@ -3,7 +3,9 @@ import { ModuleStatusNotice } from "@/components/common/module-status-notice";
 import { accountSections } from "@/config/modules";
 
 export function generateStaticParams() {
-  return accountSections.filter((s) => s.status === "planned").map((s) => ({ section: s.href.split("/")[2]! }));
+  const planned = accountSections.filter((s) => s.status === "planned").map((s) => ({ section: s.href.split("/")[2]! }));
+  // Cache Components needs at least one entry; this one renders the not-found page.
+  return planned.length ? planned : [{ section: "__none__" }];
 }
 
 // notFound() runs before anything streams, so unknown sections get a real HTTP 404.

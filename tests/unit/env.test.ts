@@ -3,7 +3,7 @@ import { parseServerEnv } from "@/lib/env/schema";
 
 const base = { DATABASE_URL: "postgresql://u@localhost:5432/ucp_dev", AUTH_SECRET: "x".repeat(32) };
 
-const prod = { APP_ENV: "production", APP_URL: "https://shop.example", STORAGE_DRIVER: "s3" };
+const prod = { APP_ENV: "production", APP_URL: "https://shop.example", STORAGE_DRIVER: "s3", S3_ENDPOINT: "https://s3.example", S3_REGION: "test-1", S3_BUCKET: "bucket", S3_ACCESS_KEY_ID: "key", S3_SECRET_ACCESS_KEY: "secret" };
 
 describe("server environment validation", () => {
   it("applies safe defaults", () => {

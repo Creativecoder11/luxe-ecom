@@ -7,9 +7,14 @@ import { ConflictError, DomainError, ForbiddenError, NotFoundError, ValidationEr
 import { maskPhone } from "@/lib/phone";
 import { recordAudit } from "@/modules/audit/service";
 import { assertCan, can, type StaffActor } from "@/modules/identity/actor";
+import { assertOrderInScope, relatedOrderScope } from "@/modules/identity/scope";
+import { isNonReturnable } from "@/modules/catalog/restriction-rules";
+import { getProductRestrictions } from "@/modules/catalog/restriction.service";
 import { applyMovement, getDefaultWarehouseId } from "@/modules/inventory/ledger";
+import { loadStockComposition } from "@/modules/inventory/stock-lines";
 import { issueCreditNoteTx } from "@/modules/invoices/invoice.service";
 import { applyOrderTransition, type WorkflowActor } from "@/modules/orders/order-workflow";
+import { reverseCreditForOrderTx } from "@/modules/wholesale/credit.service";
 import {
   canReturnTransition,
   OPEN_RETURN,
@@ -96,14 +101,26 @@ async function createReturnTx(tx: Tx, who: WorkflowActor, orderId: string, input
 export async function createReturn(actor: StaffActor, orderId: string, raw: unknown) {
   assertCan(actor, "returns.manage");
   const input = returnRequestSchema.parse(raw);
+  await assertOrderInScope(actor, orderId);
   return db.$transaction((tx) => createReturnTx(tx, { kind: "staff", actor }, orderId, input), HEAVY_TRANSACTION);
 }
 
 /** The signed-in customer requests a return within the configured window (WP4.5). */
 export async function requestReturnAsCustomer(businessId: string, userId: string, orderNumber: string, raw: unknown) {
   const input = returnRequestSchema.parse(raw);
+  // Products marked non-returnable (SRS §3): customers cannot ask; staff still can (e.g. a wrong item was sent).
+  const chosen = input.lines.filter((l) => l.quantity > 0).map((l) => l.orderItemId);
+  const items = await db.orderItem.findMany({
+    where: { id: { in: chosen }, order: { businessId, number: orderNumber, placedByUserId: userId } },
+    select: { id: true, productId: true },
+  });
+  const rules = await getProductRestrictions(businessId, items.map((i) => i.productId));
+  const refused = items.filter((i) => isNonReturnable(i.productId, rules));
+  if (refused.length) {
+    throw new ValidationError("Some of these items cannot be returned. Please contact us if something is wrong with them.", Object.fromEntries(refused.map((i) => [`qty.${i.id}`, "Cannot be returned"])));
+  }
   return db.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({ where: { businessId, number: orderNumber, OR: [{ placedByUserId: userId }, { customer: { userId } }] }, select: { id: true, deliveredAt: true } });
+    const order = await tx.order.findFirst({ where: { businessId, number: orderNumber, placedByUserId: userId }, select: { id: true, deliveredAt: true } });
     if (!order) throw new NotFoundError("Order");
     const settings = await tx.businessSettings.findUnique({ where: { businessId }, select: { returnWindowDays: true } });
     if (!withinReturnWindow(order.deliveredAt, settings?.returnWindowDays ?? 7)) {
@@ -111,6 +128,13 @@ export async function requestReturnAsCustomer(businessId: string, userId: string
     }
     return createReturnTx(tx, { kind: "customer", userId, businessId }, order.id, input);
   }, HEAVY_TRANSACTION);
+}
+
+/** Called before the transaction: scope is read with the root client. */
+async function assertReturnInScope(actor: StaffActor, id: string) {
+  const ret = await db.returnRequest.findFirst({ where: { id, businessId: actor.businessId }, select: { orderId: true } });
+  if (!ret) throw new NotFoundError("Return");
+  await assertOrderInScope(actor, ret.orderId);
 }
 
 async function loadForDecision(tx: Tx, actor: StaffActor, id: string, to: ReturnStatus) {
@@ -123,6 +147,14 @@ async function loadForDecision(tx: Tx, actor: StaffActor, id: string, to: Return
 async function guardedReturnUpdate(tx: Tx, id: string, from: ReturnStatus, data: Prisma.ReturnRequestUpdateManyMutationInput) {
   const updated = await tx.returnRequest.updateMany({ where: { id, status: from }, data });
   if (updated.count !== 1) throw new ConflictError("This return was just changed by someone else. Reload and try again.");
+  // Gate 6: the customer is told about return decisions (transactional message via the outbox worker).
+  const to = typeof data.status === "string" ? data.status : null;
+  if (to) {
+    const ret = await tx.returnRequest.findUniqueOrThrow({ where: { id }, select: { businessId: true, orderId: true, number: true } });
+    await tx.outboxEvent.create({
+      data: { businessId: ret.businessId, type: "return.status_changed", payload: { returnId: id, orderId: ret.orderId, number: ret.number, from, to }, idempotencyKey: `return.status_changed:${id}:${from}:${to}` },
+    });
+  }
 }
 
 const decisionSchema = z.object({ note: z.string().trim().max(500).optional().default("") });
@@ -130,6 +162,7 @@ const decisionSchema = z.object({ note: z.string().trim().max(500).optional().de
 export async function approveReturn(actor: StaffActor, id: string, raw: unknown) {
   assertCan(actor, "returns.manage");
   const { note } = decisionSchema.parse(raw);
+  await assertReturnInScope(actor, id);
   return db.$transaction(async (tx) => {
     const ret = await loadForDecision(tx, actor, id, "APPROVED");
     await guardedReturnUpdate(tx, ret.id, ret.status, { status: "APPROVED", decidedById: actor.userId, decidedAt: new Date(), ...(note ? { resolutionNote: note } : {}) });
@@ -142,6 +175,7 @@ export async function rejectReturn(actor: StaffActor, id: string, raw: unknown) 
   assertCan(actor, "returns.manage");
   const { note } = decisionSchema.parse(raw);
   if (!note) throw new ValidationError("Explain why the return is rejected.", { note: "Enter a reason" });
+  await assertReturnInScope(actor, id);
   return db.$transaction(async (tx) => {
     const ret = await loadForDecision(tx, actor, id, "REJECTED");
     await guardedReturnUpdate(tx, ret.id, ret.status, { status: "REJECTED", decidedById: actor.userId, decidedAt: new Date(), closedAt: new Date(), resolutionNote: note, refundMinor: 0 });
@@ -155,6 +189,7 @@ export async function rejectReturn(actor: StaffActor, id: string, raw: unknown) 
 
 export async function markReturnReceived(actor: StaffActor, id: string) {
   assertCan(actor, "returns.manage");
+  await assertReturnInScope(actor, id);
   return db.$transaction(async (tx) => {
     const ret = await loadForDecision(tx, actor, id, "RECEIVED");
     await guardedReturnUpdate(tx, ret.id, ret.status, { status: "RECEIVED", receivedAt: new Date() });
@@ -165,7 +200,9 @@ export async function markReturnReceived(actor: StaffActor, id: string) {
 export const completeReturnSchema = z.object({
   /** orderItemId → inspected condition */
   conditions: z.record(z.string(), z.enum(["RESALEABLE", "DAMAGED", "MISSING"])),
-  resolution: z.enum(["REFUND", "STORE_CREDIT", "EXCHANGE", "NO_REFUND"]),
+  // D-079: no store-credit balance exists in Release 1, so money goes back to the original payment method.
+  // STORE_CREDIT stays in the database enum for history only and is refused here.
+  resolution: z.enum(["REFUND", "EXCHANGE", "NO_REFUND"], "Choose a refund to the original payment method, an exchange or no refund"),
   /** Major units as typed ("495" or "495.50"); empty = suggested amount. */
   refund: z.string().trim().max(20).optional().default(""),
   note: z.string().trim().max(500).optional().default(""),
@@ -180,6 +217,7 @@ export const completeReturnSchema = z.object({
 export async function completeReturn(actor: StaffActor, id: string, raw: unknown) {
   assertCan(actor, "returns.manage");
   const input = completeReturnSchema.parse(raw);
+  await assertReturnInScope(actor, id);
   return db.$transaction(async (tx) => {
     const ret = await tx.returnRequest.findFirst({
       where: { id, businessId: actor.businessId },
@@ -192,7 +230,7 @@ export async function completeReturn(actor: StaffActor, id: string, raw: unknown
     for (const item of ret.items) if (!input.conditions[item.orderItemId]) errors[`condition.${item.orderItemId}`] = "Choose the condition";
     const suggested = suggestedRefundMinor(ret.items.map((i) => ({ lineTotalMinor: i.orderItem.lineTotalMinor, orderedQuantity: i.orderItem.quantity, returnedQuantity: i.quantity })));
     let refundMinor = 0;
-    if (input.resolution === "REFUND" || input.resolution === "STORE_CREDIT") {
+    if (input.resolution === "REFUND") {
       if (input.refund) {
         const n = Number(input.refund);
         refundMinor = Number.isFinite(n) && n >= 0 && /^\d+(\.\d{1,2})?$/.test(input.refund) ? Math.round(n * 100) : -1;
@@ -200,7 +238,8 @@ export async function completeReturn(actor: StaffActor, id: string, raw: unknown
       } else refundMinor = suggested;
       const refundedBefore = (await tx.returnRequest.aggregate({ where: { orderId: ret.orderId, status: "COMPLETED", id: { not: ret.id } }, _sum: { refundMinor: true } }))._sum.refundMinor ?? 0;
       if (refundMinor > ret.order.totalMinor - refundedBefore) errors.refund = "The refund cannot exceed what is left of the order total";
-      if (refundMinor > 0 && input.resolution === "REFUND" && !can(actor, "payments.refund")) throw new ForbiddenError("payments.refund");
+      // Store credit is worth money too.
+      if (refundMinor > 0 && !can(actor, "payments.refund")) throw new ForbiddenError("payments.refund");
     }
     if (Object.keys(errors).length) throw new ValidationError("Please complete the inspection.", errors);
 
@@ -215,33 +254,48 @@ export async function completeReturn(actor: StaffActor, id: string, raw: unknown
 
     const warehouseId = await getDefaultWarehouseId(tx, actor.businessId);
     const restocked: { sku: string; quantity: number }[] = [];
+    const reservationOf = (variantId: string) => ret.order.reservations.find((r) => r.variantId === variantId);
+    // A bundle line has no reservation of its own: its components were reserved and are restocked.
+    const unreserved = ret.items.map((i) => i.orderItem.variantId).filter((v): v is string => !!v && !reservationOf(v));
+    const composition = await loadStockComposition(tx, actor.businessId, unreserved);
     for (const item of ret.items) {
       const condition = input.conditions[item.orderItemId] as ReturnCondition;
-      const restock = shouldRestock(condition) && !!item.orderItem.variantId;
+      const variantId = item.orderItem.variantId;
+      const parts = !variantId || !shouldRestock(condition)
+        ? []
+        : reservationOf(variantId)
+          ? [{ variantId, sku: item.orderItem.sku, quantity: item.quantity }]
+          : composition.get(variantId)?.isBundle
+            ? composition.get(variantId)!.components.map((c) => ({ variantId: c.variantId, sku: c.sku, quantity: c.quantity * item.quantity }))
+            : [];
       // Untracked items (no reservation was ever made) have no stock balance to restore.
-      const tracked = ret.order.reservations.some((r) => r.variantId === item.orderItem.variantId);
-      if (restock && tracked) {
-        const reservation = ret.order.reservations.find((r) => r.variantId === item.orderItem.variantId)!;
+      const tracked = parts.filter((p) => !!reservationOf(p.variantId));
+      for (const part of tracked) {
         await applyMovement(tx, {
           businessId: actor.businessId,
-          warehouseId: reservation.warehouseId || warehouseId,
-          variantId: item.orderItem.variantId!,
+          warehouseId: reservationOf(part.variantId)!.warehouseId || warehouseId,
+          variantId: part.variantId,
           type: "RETURN_RESTOCK",
-          onHandDelta: item.quantity,
+          onHandDelta: part.quantity,
           sourceType: "ReturnRequest",
           sourceId: ret.id,
           reason: `Return ${ret.number} inspected as resaleable`,
           actor: { type: "STAFF", id: actor.userId },
         });
-        restocked.push({ sku: item.orderItem.sku, quantity: item.quantity });
+        restocked.push({ sku: part.sku, quantity: part.quantity });
       }
-      await tx.returnItem.update({ where: { id: item.id }, data: { condition, restock: restock && tracked } });
+      await tx.returnItem.update({ where: { id: item.id }, data: { condition, restock: tracked.length > 0 } });
     }
 
     let creditNoteNumber: string | null = null;
     if (refundMinor > 0 && ret.order.invoice) {
       const note = await issueCreditNoteTx(tx, actor, { invoiceId: ret.order.invoice.id, returnId: ret.id, amountMinor: refundMinor, reason: `Return ${ret.number} (${input.resolution === "REFUND" ? "refund" : "store credit"})` });
       creditNoteNumber = note.number;
+    }
+
+    // Wholesale on account: the returned amount comes off what the account owes.
+    if (refundMinor > 0 && ret.order.paymentMethod === "CREDIT") {
+      await reverseCreditForOrderTx(tx, ret.orderId, refundMinor, `Return ${ret.number}`, { kind: "staff", actor }, ret.id);
     }
 
     // Overall outcome across every completed return of the order (including this one).
@@ -274,7 +328,9 @@ export async function listReturns(actor: StaffActor, filters: ReturnFilters) {
   const page = Math.max(1, Math.floor(filters.page ?? 1));
   const status = RETURN_STATUSES.includes(filters.status as ReturnStatus) ? (filters.status as ReturnStatus) : undefined;
   const q = filters.q?.trim();
+  const scope = await relatedOrderScope(actor);
   const where: Prisma.ReturnRequestWhereInput = {
+    AND: [scope],
     businessId: actor.businessId,
     ...(status ? { status } : {}),
     ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { order: { number: { contains: q, mode: "insensitive" } } }, { order: { contactName: { contains: q, mode: "insensitive" } } }] } : {}),
@@ -288,7 +344,7 @@ export async function listReturns(actor: StaffActor, filters: ReturnFilters) {
       include: { order: { select: { id: true, number: true, contactName: true, currency: true } }, items: { select: { quantity: true } } },
     }),
     db.returnRequest.count({ where }),
-    db.returnRequest.groupBy({ by: ["status"], where: { businessId: actor.businessId }, _count: { _all: true } }),
+    db.returnRequest.groupBy({ by: ["status"], where: { AND: [scope], businessId: actor.businessId }, _count: { _all: true } }),
   ]);
   return {
     rows,
@@ -301,11 +357,12 @@ export async function listReturns(actor: StaffActor, filters: ReturnFilters) {
 
 export async function getReturn(actor: StaffActor, id: string) {
   assertCan(actor, "returns.manage");
+  await assertReturnInScope(actor, id);
   const ret = await db.returnRequest.findFirst({
     where: { id, businessId: actor.businessId },
     include: {
       items: { include: { orderItem: true }, orderBy: { id: "asc" } },
-      order: { select: { id: true, number: true, status: true, contactName: true, contactPhoneE164: true, currency: true, totalMinor: true, deliveredAt: true, invoice: { select: { id: true, number: true } } } },
+      order: { select: { id: true, number: true, status: true, customerId: true, contactName: true, contactPhoneE164: true, currency: true, totalMinor: true, deliveredAt: true, invoice: { select: { id: true, number: true } } } },
       creditNote: true,
     },
   });
@@ -315,8 +372,9 @@ export async function getReturn(actor: StaffActor, id: string) {
   return { ...ret, suggestedRefund, phoneDisplay: pii ? ret.order.contactPhoneE164 : maskPhone(ret.order.contactPhoneE164) };
 }
 
-/** Lines of an order with what can still be returned (return form). */
-export async function getReturnableLines(businessId: string, orderId: string) {
+/** Lines of an order with what can still be returned (return form). Pass the staff actor on admin pages. */
+export async function getReturnableLines(businessId: string, orderId: string, actor?: StaffActor) {
+  if (actor) await assertOrderInScope(actor, orderId);
   const order = await db.order.findFirst({ where: { id: orderId, businessId }, include: { items: { orderBy: { id: "asc" } } } });
   if (!order) throw new NotFoundError("Order");
   const already = await db.$transaction((tx) => returnedSoFar(tx, order.id));
@@ -326,10 +384,10 @@ export async function getReturnableLines(businessId: string, orderId: string) {
   };
 }
 
-/** Customer-facing list of their own returns. */
+/** Returns of orders the account placed itself (D-033), never through the customer record. */
 export async function listReturnsForUser(businessId: string, userId: string) {
   return db.returnRequest.findMany({
-    where: { businessId, order: { OR: [{ placedByUserId: userId }, { customer: { userId } }] } },
+    where: { businessId, order: { placedByUserId: userId } },
     orderBy: { createdAt: "desc" },
     take: 100,
     include: { order: { select: { number: true, currency: true } }, items: { select: { quantity: true } } },

@@ -5,7 +5,7 @@ import { FormAlert } from "@/components/ui/form-alert";
 import { Checkbox, Field, Input, Select } from "@/components/ui/form-controls";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { echoed } from "@/lib/action-result";
-import { saveCommerceSettingsAction, saveTaxClassAction } from "./actions";
+import { saveBusinessIdentityAction, saveCommerceSettingsAction,saveOperationsSettingsAction, saveTaxClassAction } from "./actions";
 
 export interface SettingsValue {
   pricesIncludeTax: boolean;
@@ -61,6 +61,64 @@ export function CommerceSettingsForm({ value, canEdit }: { value: SettingsValue;
           </Field>
         </div>
         {canEdit ? <SubmitButton pendingLabel="Saving…">Save settings</SubmitButton> : null}
+      </fieldset>
+    </form>
+  );
+}
+
+export function BusinessIdentityForm({ value, canEdit }: { value: { storeName: string; legalName: string; supportEmail: string; supportPhone: string; returnWindowDays: string }; canEdit: boolean }) {
+  const [state, formAction] = useActionState(saveBusinessIdentityAction, null);
+  const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
+  return (
+    <form action={formAction} className="space-y-5" noValidate>
+      <FormAlert state={state} />
+      <fieldset disabled={!canEdit} className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id="storeName" label="Store name" hint="Invoices, packing slips and messages." error={errors.storeName} required>
+            {(aria) => <Input {...aria} name="storeName" maxLength={80} defaultValue={echoed(state, "storeName") ?? value.storeName} />}
+          </Field>
+          <Field id="legalName" label="Legal name" hint="Registered business name. Optional." error={errors.legalName}>
+            {(aria) => <Input {...aria} name="legalName" maxLength={160} defaultValue={echoed(state, "legalName") ?? value.legalName} />}
+          </Field>
+          <Field id="supportEmail" label="Support email" error={errors.supportEmail}>
+            {(aria) => <Input {...aria} name="supportEmail" type="email" defaultValue={echoed(state, "supportEmail") ?? value.supportEmail} />}
+          </Field>
+          <Field id="supportPhone" label="Support phone" error={errors.supportPhone}>
+            {(aria) => <Input {...aria} name="supportPhone" inputMode="tel" maxLength={30} defaultValue={echoed(state, "supportPhone") ?? value.supportPhone} />}
+          </Field>
+          <Field id="returnWindowDays" label="Return window (days after delivery)" hint="How long customers can request a return. 0 switches it off." error={errors.returnWindowDays}>
+            {(aria) => <Input {...aria} name="returnWindowDays" inputMode="numeric" defaultValue={echoed(state, "returnWindowDays") ?? value.returnWindowDays} />}
+          </Field>
+        </div>
+        {canEdit ? <SubmitButton pendingLabel="Saving…">Save business details</SubmitButton> : null}
+      </fieldset>
+    </form>
+  );
+}
+
+export function OperationsSettingsForm({ value, canEdit }: { value: { stuckShipmentDays: string; reservationExpiryEnabled: boolean; reservationExpiryHours: string }; canEdit: boolean }) {
+  const [state, formAction] = useActionState(saveOperationsSettingsAction, null);
+  const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
+  return (
+    <form action={formAction} className="space-y-5" noValidate>
+      <FormAlert state={state} />
+      <fieldset disabled={!canEdit} className="space-y-5">
+        <Field id="stuckShipmentDays" label="Flag shipments without an update after (days)" hint="Opens a review item on the exceptions list. Nothing is cancelled." error={errors.stuckShipmentDays} className="sm:w-72">
+          {(aria) => <Input {...aria} name="stuckShipmentDays" inputMode="numeric" defaultValue={echoed(state, "stuckShipmentDays") ?? value.stuckShipmentDays} />}
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="flex items-start gap-2.5 text-sm">
+            <Checkbox name="reservationExpiryEnabled" defaultChecked={value.reservationExpiryEnabled} className="mt-0.5" />
+            <span>
+              <span className="font-medium">Release stock of unconfirmed orders</span>
+              <span className="block text-muted-foreground">Off by default. Reserved stock goes back to available; the order is kept and must be re-reserved before it can be confirmed.</span>
+            </span>
+          </label>
+          <Field id="reservationExpiryHours" label="Release after (hours)" error={errors.reservationExpiryHours}>
+            {(aria) => <Input {...aria} name="reservationExpiryHours" inputMode="numeric" defaultValue={echoed(state, "reservationExpiryHours") ?? value.reservationExpiryHours} />}
+          </Field>
+        </div>
+        {canEdit ? <SubmitButton pendingLabel="Saving…">Save</SubmitButton> : null}
       </fieldset>
     </form>
   );

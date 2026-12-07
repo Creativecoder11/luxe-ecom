@@ -8,6 +8,7 @@ import { requireStaff } from "@/modules/identity/session";
 import { issueInvoice } from "@/modules/invoices/invoice.service";
 import { createManualOrder } from "@/modules/orders/manual-order";
 import { addOrderNote, bulkChangeOrderStatus, changeOrderStatus, updateTracking } from "@/modules/orders/order-workflow";
+import { reReserveOrderStock } from "@/modules/orders/reservation-expiry";
 import { recordPaymentOperation } from "@/modules/payments/payment.service";
 import { createReturn } from "@/modules/returns/return.service";
 
@@ -47,6 +48,14 @@ export async function updateTrackingAction(_prev: ActionResult | null, form: For
   const result = await runAction(async () => void (await updateTracking(actor, id(form), formToObject(form))), { message: "Tracking updated." });
   if (result.ok) refresh();
   return keepValues(result, form, ["courierName", "trackingCode"]);
+}
+
+/** Staff review after reservation expiry (D-050): reserve the stock again, all lines or nothing. */
+export async function reReserveStockAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(async () => void (await reReserveOrderStock(actor, id(form))), { message: "Stock reserved again. The order can now be confirmed." });
+  if (result.ok) refresh();
+  return result;
 }
 
 export async function paymentOperationAction(_prev: ActionResult | null, form: FormData): Promise<ActionResult> {

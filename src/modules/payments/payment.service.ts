@@ -6,6 +6,7 @@ import { ConflictError, DomainError, NotFoundError } from "@/lib/errors";
 import { maskPhone } from "@/lib/phone";
 import { recordAudit } from "@/modules/audit/service";
 import { assertCan, can, type StaffActor } from "@/modules/identity/actor";
+import { assertOrderInScope, orderScopeWhere } from "@/modules/identity/scope";
 import { OUTSTANDING_PAYMENT, paymentOperationError, paymentTarget, type PaymentOperation } from "./transitions";
 
 export const PAYMENTS_PAGE_SIZE = 50;
@@ -23,39 +24,47 @@ const operationSchema = z.object({
 export async function recordPaymentOperation(actor: StaffActor, orderId: string, raw: unknown) {
   const { op, reference } = operationSchema.parse(raw);
   assertCan(actor, op === "remit" ? "payments.reconcile" : "payments.record");
-  return db.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({
-      where: { id: orderId, businessId: actor.businessId },
-      select: { id: true, number: true, status: true, paymentStatus: true, payments: { orderBy: { createdAt: "desc" }, take: 1 } },
-    });
-    if (!order) throw new NotFoundError("Order");
-    const payment = order.payments[0];
-    if (!payment) throw new DomainError("This order has no payment record.", "NO_PAYMENT");
-    const problem = paymentOperationError(op as PaymentOperation, payment.status, order.status);
-    if (problem) throw new DomainError(problem, "INVALID_PAYMENT_CHANGE");
-    const to = paymentTarget(op as PaymentOperation);
-    const now = new Date();
-    const updated = await tx.order.updateMany({ where: { id: order.id, paymentStatus: payment.status }, data: { paymentStatus: to } });
-    if (updated.count !== 1) throw new ConflictError("This payment was just changed by someone else. Reload and try again.");
-    await tx.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: to,
-        ...(op === "collect" ? { collectedAt: now } : {}),
-        ...(op === "remit" ? { remittedAt: now } : {}),
-        ...(op === "reopen" ? { collectedAt: null } : {}),
-        ...(reference ? { reference } : {}),
-      },
-    });
-    await recordAudit(tx, actor, {
-      action: `payment.${op}`,
-      entityType: "Payment",
-      entityId: payment.id,
-      before: { status: payment.status },
-      after: { status: to, orderNumber: order.number, reference: reference || null },
-    });
-    return { from: payment.status, to };
+  await assertOrderInScope(actor, orderId);
+  return db.$transaction((tx) => applyPaymentOperationTx(tx, actor, orderId, op, reference));
+}
+
+/**
+ * One COD payment operation inside the caller's transaction (guarded against concurrent changes,
+ * audited). Callers check permissions: the order page (payments.*) above, and courier remittance
+ * reconciliation (couriers.reconcile, D-053), which records collect + remit in one transaction.
+ */
+export async function applyPaymentOperationTx(tx: Prisma.TransactionClient, actor: StaffActor, orderId: string, op: PaymentOperation, reference: string) {
+  const order = await tx.order.findFirst({
+    where: { id: orderId, businessId: actor.businessId },
+    select: { id: true, number: true, status: true, paymentStatus: true, payments: { orderBy: { createdAt: "desc" }, take: 1 } },
   });
+  if (!order) throw new NotFoundError("Order");
+  const payment = order.payments[0];
+  if (!payment) throw new DomainError("This order has no payment record.", "NO_PAYMENT");
+  const problem = paymentOperationError(op, payment.status, order.status);
+  if (problem) throw new DomainError(problem, "INVALID_PAYMENT_CHANGE");
+  const to = paymentTarget(op);
+  const now = new Date();
+  const updated = await tx.order.updateMany({ where: { id: order.id, paymentStatus: payment.status }, data: { paymentStatus: to } });
+  if (updated.count !== 1) throw new ConflictError("This payment was just changed by someone else. Reload and try again.");
+  await tx.payment.update({
+    where: { id: payment.id },
+    data: {
+      status: to,
+      ...(op === "collect" ? { collectedAt: now } : {}),
+      ...(op === "remit" ? { remittedAt: now } : {}),
+      ...(op === "reopen" ? { collectedAt: null } : {}),
+      ...(reference ? { reference } : {}),
+    },
+  });
+  await recordAudit(tx, actor, {
+    action: `payment.${op}`,
+    entityType: "Payment",
+    entityId: payment.id,
+    before: { status: payment.status },
+    after: { status: to, orderNumber: order.number, reference: reference || null },
+  });
+  return { from: payment.status, to, paymentId: payment.id };
 }
 
 export interface PaymentFilters {
@@ -64,18 +73,19 @@ export interface PaymentFilters {
   page?: number;
 }
 
-const STATUSES: PaymentStatus[] = ["COD_UNPAID", "COD_COLLECTION_PENDING", "COD_COLLECTED", "REMITTED", "FAILED_COLLECTION", "VOID"];
+const STATUSES: PaymentStatus[] = ["COD_UNPAID", "COD_COLLECTION_PENDING", "COD_COLLECTED", "REMITTED", "FAILED_COLLECTION", "VOID", "INITIATED", "PENDING", "PAID", "FAILED", "REFUNDED"];
 
 export async function listPayments(actor: StaffActor, filters: PaymentFilters) {
   assertCan(actor, "payments.view");
   const page = Math.max(1, Math.floor(filters.page ?? 1));
   const status = STATUSES.includes(filters.status as PaymentStatus) ? (filters.status as PaymentStatus) : undefined;
   const q = filters.q?.trim();
+  const scope = await orderScopeWhere(actor);
   const where: Prisma.PaymentWhereInput = {
-    order: { businessId: actor.businessId, ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { contactName: { contains: q, mode: "insensitive" } }] } : {}) },
+    order: { ...scope, businessId: actor.businessId,...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { contactName: { contains: q, mode: "insensitive" } }] } : {}) },
     ...(status ? { status } : {}),
   };
-  const businessPayments = { order: { businessId: actor.businessId } };
+  const businessPayments = { order: { ...scope, businessId: actor.businessId } };
   const [rows, total, sums] = await Promise.all([
     db.payment.findMany({
       where,

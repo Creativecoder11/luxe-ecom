@@ -63,9 +63,13 @@ async function HomepageSettings() {
           </>
         }
         actions={
-          <Link href="/" target="_blank" className={buttonVariants({ variant: "outline" })}>
-            <ExternalLink className="size-4" aria-hidden="true" /> View homepage
-          </Link>
+          <>
+            <Link href="/admin/content/pages" className={buttonVariants({ variant: "outline" })}>Pages</Link>
+            <Link href="/admin/content/theme" className={buttonVariants({ variant: "outline" })}>Theme</Link>
+            <Link href="/" target="_blank" className={buttonVariants({ variant: "outline" })}>
+              <ExternalLink className="size-4" aria-hidden="true" /> View homepage
+            </Link>
+          </>
         }
       />
       <div className="grid gap-6 xl:grid-cols-[13rem_1fr]">

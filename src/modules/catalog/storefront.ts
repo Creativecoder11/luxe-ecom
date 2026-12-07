@@ -2,10 +2,13 @@ import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db/client";
+import { orIfTableMissing } from "@/lib/db/missing-table";
 import { getBusinessId } from "@/modules/business/context";
 import { formatAttributeValue, type AttributeType } from "./attributes";
 import { RETAIL_PRICE_LIST } from "./defaults";
 import { applyProductDiscount, discountBadge } from "./discount";
+import { normalizeTag } from "./tags";
+import { DEFAULT_COMBINATION_KEY } from "./variants";
 import { parseVideo, type ParsedVideo } from "./video";
 
 /** Cache tag for every storefront catalog read; admin catalog writes call updateTag(CATALOG_TAG). */
@@ -17,6 +20,8 @@ export type ListingSort = "newest" | "price_asc" | "price_desc";
 export interface ListingFilters {
   categorySlug?: string;
   brandSlugs?: string[];
+  /** Products with any of these tags. */
+  tags?: string[];
   q?: string;
   minPriceMinor?: number;
   maxPriceMinor?: number;
@@ -63,6 +68,8 @@ export interface Listing {
   pageCount: number;
   facets: Facet[];
   brands: { slug: string; name: string; count: number }[];
+  /** Most used tags of the products in scope. */
+  tags: { tag: string; count: number }[];
   priceRange: { minMinor: number; maxMinor: number } | null;
 }
 
@@ -115,6 +122,7 @@ function normalizeFilters(filters: ListingFilters) {
   return {
     categorySlug: filters.categorySlug?.trim() || undefined,
     brandSlugs: [...new Set(filters.brandSlugs ?? [])].slice(0, 20),
+    tags: [...new Set(filters.tags ?? [])].slice(0, 10),
     q: filters.q?.trim().slice(0, 100) || undefined,
     minPriceMinor: filters.minPriceMinor,
     maxPriceMinor: filters.maxPriceMinor,
@@ -236,6 +244,7 @@ export async function getStorefrontListing(rawFilters: ListingFilters): Promise<
         { title: { contains: q, mode: "insensitive" } },
         { brand: { name: { contains: q, mode: "insensitive" } } },
         { variants: { some: { isActive: true, sku: { contains: q, mode: "insensitive" } } } },
+        ...(normalizeTag(q) ? [{ tags: { has: normalizeTag(q)! } }] : []),
         { attributeValues: { some: { attribute: { isSearchable: true }, textValue: { contains: q, mode: "insensitive" } } } },
         { attributeValues: { some: { option: { label: { contains: q, mode: "insensitive" } } } } },
       ],
@@ -245,6 +254,7 @@ export async function getStorefrontListing(rawFilters: ListingFilters): Promise<
   if (filters.maxPriceMinor !== undefined) and.push({ priceFromMinor: { lte: filters.maxPriceMinor } });
   const baseWithoutFacets: Prisma.ProductWhereInput = { ...base, AND: [...and] };
   if (filters.brandSlugs.length) and.push({ brand: { slug: { in: filters.brandSlugs }, status: "ACTIVE" } });
+  if (filters.tags.length) and.push({ tags: { hasSome: filters.tags } });
 
   // Facet definitions: filterable attributes in scope (category templates incl. ancestors), or all.
   const scopeIds = scope ? new Set([...scope, ...(category ? lineageOf(categories, categories.find((c) => c.slug === category!.slug)!.id).map((c) => c.id) : [])]) : null;
@@ -291,7 +301,10 @@ export async function getStorefrontListing(rawFilters: ListingFilters): Promise<
   ]);
 
   // Facet counts over the scope + search + price (independent of the attribute/brand selections).
-  const candidateIds = (await db.product.findMany({ where: baseWithoutFacets, select: { id: true }, take: 5000 })).map((p) => p.id);
+  const candidates = await db.product.findMany({ where: baseWithoutFacets, select: { id: true, tags: true }, take: 5000 });
+  const candidateIds = candidates.map((p) => p.id);
+  const tagCounts = new Map<string, number>();
+  for (const p of candidates) for (const t of p.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
   const facets: Facet[] = [];
   if (candidateIds.length && facetDefs.length) {
     const axisIds = facetDefs.filter((d) => d.isVariantAxis).map((d) => d.id);
@@ -351,6 +364,7 @@ export async function getStorefrontListing(rawFilters: ListingFilters): Promise<
     brands: brandRows
       .map((b) => ({ slug: b.slug, name: b.name, count: brandGroups.find((g) => g.brandId === b.id)?._count._all ?? 0 }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+    tags: [...tagCounts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)).slice(0, 15),
     priceRange:
       priceAgg._min.priceFromMinor !== null && priceAgg._max.priceFromMinor !== null
         ? { minMinor: priceAgg._min.priceFromMinor, maxMinor: priceAgg._max.priceFromMinor }
@@ -375,6 +389,7 @@ export interface StorefrontProduct {
   description: string;
   brand: { name: string; slug: string } | null;
   lineage: { name: string; slug: string }[];
+  tags: string[];
   returnPolicyNote: string | null;
   /** Embeddable product video, rebuilt from the parsed id (never the raw admin URL). */
   video: ParsedVideo | null;
@@ -388,6 +403,27 @@ export interface StorefrontProduct {
   specs: { label: string; value: string }[];
   media: { key: string; alt: string | null; width: number | null; height: number | null }[];
   categoryId: string;
+  /** What each bundle variant contains; empty for other products. */
+  bundleContents: { variantId: string; variantTitle: string; items: { title: string; quantity: number }[] }[];
+}
+
+/** Contents of the variants of a BUNDLE product (the table is never read for other products). */
+async function loadBundleContents(variants: { id: string; title: string }[]): Promise<StorefrontProduct["bundleContents"]> {
+  const rows = await db.bundleItem.findMany({
+    where: { bundleVariantId: { in: variants.map((v) => v.id) } },
+    select: { bundleVariantId: true, quantity: true, componentVariant: { select: { title: true, combinationKey: true, product: { select: { title: true } } } } },
+  });
+  return variants.map((v) => ({
+    variantId: v.id,
+    variantTitle: v.title,
+    items: rows
+      .filter((r) => r.bundleVariantId === v.id)
+      .map((r) => {
+        const c = r.componentVariant;
+        return { title: c.combinationKey === DEFAULT_COMBINATION_KEY ? c.product.title : `${c.product.title} (${c.title})`, quantity: r.quantity };
+      })
+      .sort((a, b) => a.title.localeCompare(b.title)),
+  }));
 }
 
 export async function getStorefrontProduct(slug: string): Promise<StorefrontProduct | null> {
@@ -457,6 +493,7 @@ export async function getStorefrontProduct(slug: string): Promise<StorefrontProd
     description: product.description,
     brand: product.brand && product.brand.status === "ACTIVE" ? { name: product.brand.name, slug: product.brand.slug } : null,
     lineage: lineageOf(categories, product.primaryCategoryId).map((c) => ({ name: c.name, slug: c.slug })),
+    tags: product.tags,
     returnPolicyNote: product.returnPolicyNote,
     video: product.videoProvider && product.videoUrl ? parseVideo(product.videoProvider, product.videoUrl) : null,
     discount: discountBadge(product),
@@ -481,6 +518,7 @@ export async function getStorefrontProduct(slug: string): Promise<StorefrontProd
     specs,
     media: product.media.map((m) => ({ key: m.storageKey, alt: m.alt, width: m.width, height: m.height })),
     categoryId: product.primaryCategoryId,
+    bundleContents: product.productType === "BUNDLE" ? await loadBundleContents(variants.map((v) => ({ id: v.id, title: v.title }))) : [],
   };
 }
 
@@ -546,4 +584,60 @@ export async function getStorefrontBrands(): Promise<{ name: string; slug: strin
     select: { name: true, slug: true },
     take: 30,
   });
+}
+
+// ---------- Collections (Gate 7) ----------
+
+export interface StorefrontCollection {
+  slug: string;
+  name: string;
+  description: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  items: ListingItem[];
+}
+
+/** A published collection with its published, visible products in the curated order. */
+export async function getStorefrontCollection(slug: string): Promise<StorefrontCollection | null> {
+  "use cache";
+  cacheTag(CATALOG_TAG);
+  cacheLife("hours");
+  const businessId = await getBusinessId();
+  const row = await orIfTableMissing(
+    (client) =>
+      client.collection.findFirst({
+        where: { businessId, slug, status: "PUBLISHED" },
+        select: {
+          slug: true,
+          name: true,
+          description: true,
+          seoTitle: true,
+          seoDescription: true,
+          collectionProducts: { orderBy: [{ sortOrder: "asc" }, { productId: "asc" }], select: { productId: true } },
+        },
+      }),
+    null,
+  );
+  if (!row) return null;
+  const { collectionProducts, ...collection } = row;
+  return { ...collection, items: await getListingItemsByIds(collectionProducts.map((p) => p.productId)) };
+}
+
+/** Published collections that hold at least one published product (footer, sitemap, prerendering). */
+export async function getPublishedCollections(): Promise<{ slug: string; name: string; updatedAt: string }[]> {
+  "use cache";
+  cacheTag(CATALOG_TAG);
+  cacheLife("hours");
+  const businessId = await getBusinessId();
+  const rows = await orIfTableMissing(
+    (client) =>
+      client.collection.findMany({
+        where: { businessId, status: "PUBLISHED", collectionProducts: { some: { product: { status: "ACTIVE", priceFromMinor: { not: null } } } } },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        select: { slug: true, name: true, updatedAt: true },
+        take: 500,
+      }),
+    [],
+  );
+  return rows.map((r) => ({ slug: r.slug, name: r.name, updatedAt: r.updatedAt.toISOString() }));
 }

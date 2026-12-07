@@ -25,13 +25,20 @@ describe("password hashing (node:crypto scrypt)", () => {
   });
 
   it("does not block the event loop while hashing", async () => {
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 5);
+    // The longest pause between ticks, not their number: timers fire only every ~16 ms on Windows.
     const started = performance.now();
+    let last = started;
+    let longest = 0;
+    const tick = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    };
+    const timer = setInterval(tick, 5);
     await Promise.all([hashPassword("a-password-1"), hashPassword("b-password-1"), hashPassword("c-password-1")]);
-    const elapsed = performance.now() - started;
+    tick();
     clearInterval(timer);
-    // A blocked loop would record almost no ticks; allow generous slack for slow CI machines.
-    expect(ticks).toBeGreaterThan(elapsed / 5 / 3);
+    // Hashing on the loop itself would be one pause as long as all three hashes together.
+    expect(longest).toBeLessThan((last - started) / 2);
   });
 });

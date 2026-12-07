@@ -4,8 +4,11 @@ import { toCsv } from "@/lib/csv";
 import { db } from "@/lib/db/client";
 import { NotFoundError } from "@/lib/errors";
 import { minorDigits } from "@/lib/money";
-import { maskPhone } from "@/lib/phone";
+import { maskPhone, normalizeBdMobile } from "@/lib/phone";
+import { recordAudit } from "@/modules/audit/service";
 import { assertCan, can, type StaffActor } from "@/modules/identity/actor";
+import { assertOrderInScope, orderScopeWhere } from "@/modules/identity/scope";
+import { orderSideFilter, sideDataForOrders } from "./assignment.service";
 import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, SOURCE_LABEL } from "./labels";
 
 export const ADMIN_ORDERS_PAGE_SIZE = 25;
@@ -36,6 +39,10 @@ export interface AdminOrderFilters {
   maxTotal?: string;
   sort?: string;
   dir?: string;
+  /** "me": assigned to the actor; "none": unassigned (orders.assign). */
+  assigned?: string;
+  /** Risk flag status: "OPEN" or "CONFIRMED". */
+  risk?: string;
   page?: number;
   pageSize?: number;
 }
@@ -59,14 +66,23 @@ function buildWhere(actor: StaffActor, filters: AdminOrderFilters): Prisma.Order
   const day = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) ? new Date(`${filters.date}T00:00:00+06:00`) : undefined;
   const min = toMinor(filters.minTotal);
   const max = toMinor(filters.maxTotal);
+  // Staff who only see masked numbers may search a full number, not probe parts of one.
+  const phone = q ? normalizeBdMobile(q) : null;
+  const phoneSearch: Prisma.OrderWhereInput[] = !q ? [] : can(actor, "customers.pii") ? [{ contactPhoneE164: { contains: q.replace(/^0/, "") } }] : phone?.ok ? [{ contactPhoneE164: phone.e164 }] : [];
   return {
     businessId: actor.businessId,
     ...(status ? { status } : {}),
     ...(paymentStatus ? { paymentStatus } : {}),
     ...(day && !Number.isNaN(day.getTime()) ? { placedAt: { gte: day, lt: new Date(day.getTime() + 86_400_000) } } : {}),
     ...(min !== undefined || max !== undefined ? { totalMinor: { ...(min !== undefined ? { gte: min } : {}), ...(max !== undefined ? { lte: max } : {}) } } : {}),
-    ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { contactName: { contains: q, mode: "insensitive" } }, { contactPhoneE164: { contains: q.replace(/^0/, "") } }] } : {}),
+    ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { contactName: { contains: q, mode: "insensitive" } }, ...phoneSearch] } : {}),
   };
+}
+
+/** List filters plus the actor's own scope (assigned orders only) and the side-table filters. */
+async function scopedWhere(actor: StaffActor, filters: AdminOrderFilters): Promise<Prisma.OrderWhereInput> {
+  const [scope, side] = await Promise.all([orderScopeWhere(actor), orderSideFilter(actor, filters)]);
+  return { AND: [buildWhere(actor, filters), scope, side] };
 }
 
 function buildOrderBy(filters: AdminOrderFilters): Prisma.OrderOrderByWithRelationInput[] {
@@ -122,18 +138,18 @@ export async function listAdminOrders(actor: StaffActor, filters: AdminOrderFilt
   assertCan(actor, "orders.view");
   const page = Math.max(1, Math.floor(filters.page ?? 1));
   const pageSize = ADMIN_ORDERS_PAGE_SIZES.includes(filters.pageSize as (typeof ADMIN_ORDERS_PAGE_SIZES)[number]) ? filters.pageSize! : ADMIN_ORDERS_PAGE_SIZE;
-  const where = buildWhere(actor, filters);
+  const [where, scope] = await Promise.all([scopedWhere(actor, filters), orderScopeWhere(actor)]);
   const pii = can(actor, "customers.pii");
   const [rows, total, statusGroups] = await Promise.all([
     db.order.findMany({ where, orderBy: buildOrderBy(filters), skip: (page - 1) * pageSize, take: pageSize, include: { items: { select: { quantity: true } }, invoice: { select: { id: true } } } }),
     db.order.count({ where }),
-    db.order.groupBy({ by: ["status"], where: { businessId: actor.businessId }, _count: { _all: true } }),
+    db.order.groupBy({ by: ["status"], where: { AND: [{ businessId: actor.businessId }, scope] }, _count: { _all: true } }),
   ]);
-  const rates = await customerSuccessRates([...new Set(rows.map((o) => o.customerId))]);
+  const [rates, side] = await Promise.all([customerSuccessRates([...new Set(rows.map((o) => o.customerId))]), sideDataForOrders(rows.map((o) => o.id))]);
   const statusCounts = Object.fromEntries(statusGroups.map((g) => [g.status, g._count._all])) as Partial<Record<OrderStatus, number>>;
   const sum = (statuses: OrderStatus[]) => statuses.reduce((n, s) => n + (statusCounts[s] ?? 0), 0);
   return {
-    rows: rows.map((o) => ({ ...o, contactPhoneDisplay: pii ? o.contactPhoneE164 : maskPhone(o.contactPhoneE164), successRate: rates.get(o.customerId)! })),
+    rows: rows.map((o) => ({ ...o, contactPhoneDisplay: pii ? o.contactPhoneE164 : maskPhone(o.contactPhoneE164), successRate: rates.get(o.customerId)!, assigneeName: side.assigneeName.get(o.id) ?? null, risk: side.risk.get(o.id) ?? null })),
     total,
     page,
     pageSize,
@@ -152,7 +168,7 @@ export async function listAdminOrders(actor: StaffActor, filters: AdminOrderFilt
 export async function exportAdminOrdersCsv(actor: StaffActor, filters: AdminOrderFilters): Promise<{ csv: string; rowCount: number }> {
   assertCan(actor, "orders.export");
   const pii = can(actor, "customers.pii");
-  const rows = await db.order.findMany({ where: buildWhere(actor, filters), orderBy: buildOrderBy(filters), take: ADMIN_ORDERS_EXPORT_LIMIT });
+  const rows = await db.order.findMany({ where: await scopedWhere(actor, filters), orderBy: buildOrderBy(filters), take: ADMIN_ORDERS_EXPORT_LIMIT });
   const major = (minor: number) => (minor / 10 ** minorDigits("BDT")).toFixed(minorDigits("BDT"));
   const csv = toCsv(rows, [
     { header: "order_number", value: (o) => o.number },
@@ -169,11 +185,13 @@ export async function exportAdminOrdersCsv(actor: StaffActor, filters: AdminOrde
     { header: "currency", value: (o) => o.currency },
     { header: "note", value: (o) => o.customerNote },
   ]);
+  await db.$transaction((tx) => recordAudit(tx, actor, { action: "orders.exported", entityType: "Order", after: { rows: rows.length, contactDetails: pii } }));
   return { csv, rowCount: rows.length };
 }
 
 export async function getAdminOrder(actor: StaffActor, id: string) {
   assertCan(actor, "orders.view");
+  await assertOrderInScope(actor, id);
   const order = await db.order.findFirst({
     where: { id, businessId: actor.businessId },
     include: {
@@ -184,6 +202,12 @@ export async function getAdminOrder(actor: StaffActor, id: string) {
       notes: { orderBy: { createdAt: "desc" } },
       returns: { orderBy: { createdAt: "desc" }, select: { id: true, number: true, status: true, refundMinor: true, createdAt: true } },
       invoice: { select: { id: true, number: true, issuedAt: true } },
+      // Gate 6: the live shipment, if any (at most one, partial unique index).
+      shipments: {
+        where: { cancelledAt: null },
+        take: 1,
+        select: { id: true, status: true, trackingCode: true, consignmentId: true, codAmountMinor: true, bookedAt: true, lastEventAt: true, provider: { select: { name: true } }, _count: { select: { exceptions: { where: { status: "OPEN" } } } } },
+      },
     },
   });
   if (!order) throw new NotFoundError("Order");

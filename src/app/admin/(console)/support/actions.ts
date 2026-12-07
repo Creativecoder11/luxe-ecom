@@ -5,7 +5,9 @@ import { redirect } from "next/navigation";
 import { formToObject, keepValues, runAction, type ActionResult } from "@/lib/actions";
 import { requireStaff } from "@/modules/identity/session";
 import { logCall } from "@/modules/support/call.service";
-import { createTicketByStaff, replyAsStaff, updateTicket } from "@/modules/support/ticket.service";
+import { isAssignedOnly } from "@/modules/identity/scope";
+import { saveReplyTemplate } from "@/modules/support/reply-template.service";
+import { createTicketByStaff, escalateTicket, replyAsStaff, updateTicket } from "@/modules/support/ticket.service";
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "");
 
@@ -36,6 +38,23 @@ export async function updateTicketAction(_p: ActionResult | null, form: FormData
   );
   if (result.ok) refresh();
   return result;
+}
+
+export async function escalateTicketAction(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(() => escalateTicket(actor, str(form, "ticketId"), formToObject(form)), { message: "Ticket escalated. They have it now, with a follow-up." });
+  if (!result.ok) return keepValues(result, form, ["assigneeId", "reason"]);
+  // Staff limited to their own records no longer see a ticket they handed over.
+  if (await isAssignedOnly(actor)) redirect("/admin/support");
+  refresh();
+  return result;
+}
+
+export async function saveReplyTemplateAction(_p: ActionResult | null, form: FormData): Promise<ActionResult> {
+  const actor = await requireStaff();
+  const result = await runAction(() => saveReplyTemplate(actor, str(form, "templateId") || null, { ...formToObject(form), active: form.get("active") === "on" }), { message: "Template saved." });
+  if (result.ok) refresh();
+  return keepValues(result, form, ["title", "body"]);
 }
 
 export async function logCallAction(_p: ActionResult | null, form: FormData): Promise<ActionResult> {

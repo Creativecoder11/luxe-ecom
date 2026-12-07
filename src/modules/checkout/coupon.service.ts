@@ -119,9 +119,36 @@ export const couponSchema = z
     return { ...v, percentBasisPoints };
   });
 
-export async function listCoupons(actor: StaffActor) {
+export const COUPONS_PAGE_SIZE = 50;
+export const COUPON_STATES = { active: "Active", expired: "Expired", inactive: "Inactive" } as const;
+
+export async function listCoupons(actor: StaffActor, filters: { q?: string; state?: string; page?: number } = {}) {
   assertCan(actor, "campaigns.manage");
-  return db.coupon.findMany({ where: { businessId: actor.businessId }, orderBy: { createdAt: "desc" } });
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
+  const q = filters.q?.trim();
+  const now = new Date();
+  const state: Prisma.CouponWhereInput =
+    filters.state === "active"
+      ? { isActive: true, OR: [{ endsAt: null }, { endsAt: { gte: now } }] }
+      : filters.state === "expired"
+        ? { isActive: true, endsAt: { lt: now } }
+        : filters.state === "inactive"
+          ? { isActive: false }
+          : {};
+  const where: Prisma.CouponWhereInput = {
+    businessId: actor.businessId,
+    AND: [state, q ? { OR: [{ code: { contains: q, mode: "insensitive" } }, { description: { contains: q, mode: "insensitive" } }] } : {}],
+  };
+  const [rows, total] = await Promise.all([
+    db.coupon.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * COUPONS_PAGE_SIZE, take: COUPONS_PAGE_SIZE }),
+    db.coupon.count({ where }),
+  ]);
+  return { rows, total, page, pageCount: Math.max(1, Math.ceil(total / COUPONS_PAGE_SIZE)) };
+}
+
+export async function getCoupon(actor: StaffActor, id: string) {
+  assertCan(actor, "campaigns.manage");
+  return db.coupon.findFirst({ where: { id, businessId: actor.businessId } });
 }
 
 export async function saveCoupon(actor: StaffActor, id: string | null, raw: unknown) {

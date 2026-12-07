@@ -83,7 +83,9 @@ export function stockEffect(from: OrderStatus, to: OrderStatus): StockEffect {
  */
 export function paymentEffect(to: OrderStatus, current: PaymentStatus): PaymentStatus | null {
   const open = current === "COD_UNPAID" || current === "COD_COLLECTION_PENDING";
-  if (to === "CANCELLED" && open) return "VOID";
+  // An online payment that never completed is void with the order. A PAID one is never voided: it needs a refund.
+  const unpaidOnline = current === "INITIATED" || current === "PENDING" || current === "FAILED";
+  if (to === "CANCELLED" && (open || unpaidOnline)) return "VOID";
   if (to === "SHIPPED" && current === "COD_UNPAID") return "COD_COLLECTION_PENDING";
   if (to === "RETURNED" && open) return "FAILED_COLLECTION";
   return null;

@@ -22,7 +22,7 @@ export default async function ShippingReturnsPage() {
   return (
     <>
       <StorefrontPageHeader title="Shipping & returns" description="Where we deliver, what it costs, and how returns work." />
-      <div className="mx-auto max-w-5xl space-y-12 px-4 py-12 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-5xl space-y-12 px-4 py-12">
         <section aria-labelledby="delivery-heading">
           <h2 id="delivery-heading" className="text-2xl font-bold">
             Delivery areas and fees

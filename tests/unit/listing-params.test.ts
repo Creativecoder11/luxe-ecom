@@ -4,10 +4,11 @@ import { listingQuery, parseListingParams } from "@/modules/catalog/listing-para
 describe("listing params", () => {
   it("parses filters, prices in taka and attribute filters", () => {
     expect(
-      parseListingParams({ q: " serum ", brand: ["aurora-beauty", "bad slug!"], min: "500", max: "1,250.50", attr_shade: ["ruby-red", "<script>"], sort: "price_asc", page: "2" }),
+      parseListingParams({ q: " serum ", brand: ["aurora-beauty", "bad slug!"], min: "500", max: "1,250.50", attr_shade: ["ruby-red", "<script>"], tag: ["New Arrival", "<b>"], sort: "price_asc", page: "2" }),
     ).toEqual({
       q: "serum",
       brandSlugs: ["aurora-beauty"],
+      tags: ["new-arrival"],
       minPriceMinor: 50_000,
       maxPriceMinor: 125_050,
       attributes: { shade: ["ruby-red"] },
@@ -20,6 +21,7 @@ describe("listing params", () => {
     expect(parseListingParams({ sort: "drop table", page: "-3", min: "abc", "attr_Bad Code": "x" })).toEqual({
       q: undefined,
       brandSlugs: [],
+      tags: [],
       minPriceMinor: undefined,
       maxPriceMinor: undefined,
       attributes: {},

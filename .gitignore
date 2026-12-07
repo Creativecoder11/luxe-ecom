@@ -23,6 +23,7 @@
 # misc
 .DS_Store
 *.pem
+/certs/supabase-test-ca.crt
 
 # debug
 npm-debug.log*

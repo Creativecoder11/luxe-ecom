@@ -1,4 +1,4 @@
-import { Truck } from "lucide-react";
+import { Plug, Scale, ToggleRight, Truck } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -10,9 +10,10 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/di
 import { minorToInput } from "@/modules/catalog/admin-queries";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
-import { listTaxClasses } from "@/modules/settings/commerce.service";
+import { getOperationsSettings, listTaxClasses } from "@/modules/settings/commerce.service";
+import { getBusinessIdentity } from "@/modules/settings/identity.service";
 import { getCommerceSettingsForStore } from "@/modules/settings/store-settings";
-import { CommerceSettingsForm, TaxClassForm } from "./settings-forms";
+import { BusinessIdentityForm, CommerceSettingsForm, OperationsSettingsForm,TaxClassForm } from "./settings-forms";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -23,16 +24,34 @@ function percent(bp: number) {
 async function Settings() {
   const actor = await requireStaff();
   if (!can(actor, "settings.view")) return <AccessDenied permission="settings.view" />;
-  const [settings, taxClasses] = await Promise.all([getCommerceSettingsForStore(actor.businessId), listTaxClasses(actor)]);
+  const [settings, taxClasses, operations, identity] = await Promise.all([getCommerceSettingsForStore(actor.businessId), listTaxClasses(actor), getOperationsSettings(actor), getBusinessIdentity(actor)]);
   const canEdit = can(actor, "settings.manage");
   return (
     <>
       <AdminPageHeader
         title="Settings"
         description="VAT, Cash on Delivery and checkout rules. Changes apply to new orders; placed orders keep their totals."
-        actions={<Link href="/admin/settings/shipping" className={buttonVariants({ variant: "outline" })}><Truck /> Delivery zones and fees</Link>}
+        actions={
+          <>
+            <Link href="/admin/settings/integrations" className={buttonVariants({ variant: "outline" })}><Plug /> Integrations</Link>
+            <Link href="/admin/settings/modules" className={buttonVariants({ variant: "outline" })}><ToggleRight /> Modules</Link>
+            <Link href="/admin/settings/policies" className={buttonVariants({ variant: "outline" })}><Scale /> Policies</Link>
+            <Link href="/admin/settings/shipping" className={buttonVariants({ variant: "outline" })}><Truck /> Delivery zones and fees</Link>
+          </>
+        }
       />
       <div className="grid gap-6 xl:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Business details and returns</CardTitle>
+          </CardHeader>
+          <div className="px-5 pb-5">
+            <BusinessIdentityForm
+              canEdit={canEdit}
+              value={{ storeName: identity.storeName, legalName: identity.legalName ?? "", supportEmail: identity.supportEmail ?? "", supportPhone: identity.supportPhone ?? "", returnWindowDays: String(identity.returnWindowDays) }}
+            />
+          </div>
+        </Card>
         <Card>
           <CardHeader>
             <CardTitle>VAT and checkout</CardTitle>
@@ -73,6 +92,18 @@ async function Settings() {
                 <TaxClassForm value={{ name: "", code: "", ratePercent: "", isDefault: false }} />
               </div>
             ) : null}
+          </div>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Couriers and reservations</CardTitle>
+            <CardDescription>Checks run by the background worker. They flag orders and shipments for staff review; nothing is cancelled or refunded automatically.</CardDescription>
+          </CardHeader>
+          <div className="px-5 pb-5">
+            <OperationsSettingsForm
+              canEdit={canEdit}
+              value={{ stuckShipmentDays: String(operations.stuckShipmentDays), reservationExpiryEnabled: operations.reservationExpiryEnabled, reservationExpiryHours: String(operations.reservationExpiryHours) }}
+            />
           </div>
         </Card>
       </div>

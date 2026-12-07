@@ -23,6 +23,10 @@ describe("module registry", () => {
     expect(claimed.map((m) => m.key).sort()).toEqual(["attributes", "audit-logs", "brands", "categories", "confirmations", "coupons", "crm", "inventory", "invoices", "leads", "omnichannel", "orders", "payments", "products", "purchasing", "returns", "staff", "support", "tasks"]);
   });
 
+  it("flags every Release 2/3 module, so it is off until switched on (D-057)", () => {
+    for (const m of adminModules.filter((mod) => mod.release > 1)) expect(m.flagged, m.key).toBe(true);
+  });
+
   it("guards every module with a real permission", () => {
     for (const m of adminModules) expect(isPermission(m.permission), m.key).toBe(true);
   });
@@ -39,7 +43,7 @@ describe("isKnownShellPath", () => {
     (path) => expect(isKnownShellPath(path)).toBe(true),
   );
 
-  it.each(["/admin/pos", "/admin/hr", "/admin/nope", "/admin/returnsx", "/admin/catalog", "/admin/catalog/brandsx", "/account/nope", "/account/addresses/x", "/admin/crm", "/admin/crm/nope"])(
+  it.each(["/admin/nope", "/admin/supply-chain", "/admin/returnsx", "/admin/catalog", "/admin/catalog/brandsx", "/account/nope", "/admin/crm", "/admin/crm/nope"])(
     "rejects %s",
     (path) => expect(isKnownShellPath(path)).toBe(false),
   );

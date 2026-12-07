@@ -38,7 +38,7 @@ async function ReturnDetail({ params }: { params: Promise<{ id: string }> }) {
         description={<span className="flex flex-wrap items-center gap-2"><Badge tone={RETURN_STATUS_TONE[ret.status]}>{RETURN_STATUS_LABEL[ret.status]}</Badge>Order <Link href={`/admin/orders/${ret.order.id}`} className="underline">{ret.order.number}</Link> · {ORDER_STATUS_LABEL[ret.order.status]}</span>}
       />
       <div className="grid gap-6 xl:grid-cols-[1fr_22rem]">
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Card>
             <CardHeader><CardTitle>Items</CardTitle></CardHeader>
             <Table>
@@ -79,7 +79,7 @@ async function ReturnDetail({ params }: { params: Promise<{ id: string }> }) {
             <div className="space-y-1 px-5 pb-5 text-sm">
               <p className="font-medium">{ret.reason}</p>
               <p className="text-muted-foreground">{ret.requestedBy === "CUSTOMER" ? "Requested by the customer" : "Opened by staff"} · {formatDateTime(ret.createdAt)}</p>
-              <p className="pt-2">{ret.order.contactName} · <span className="font-mono">{ret.phoneDisplay}</span></p>
+              <p className="pt-2">{can(actor, "customers.view") ? <Link href={`/admin/crm/customers/${ret.order.customerId}`} className="font-medium hover:underline">{ret.order.contactName}</Link> : ret.order.contactName} ·<span className="font-mono">{ret.phoneDisplay}</span></p>
               {ret.order.deliveredAt ? <p className="text-muted-foreground">Delivered {formatDateTime(ret.order.deliveredAt)}</p> : null}
             </div>
           </Card>
@@ -99,9 +99,10 @@ async function ReturnDetail({ params }: { params: Promise<{ id: string }> }) {
               {ret.decidedAt ? <p className="text-muted-foreground">Decided {formatDateTime(ret.decidedAt)}</p> : <p className="text-muted-foreground">Awaiting a decision.</p>}
               {ret.receivedAt ? <p className="text-muted-foreground">Parcel received {formatDateTime(ret.receivedAt)}</p> : null}
               {ret.resolution ? <p>{RESOLUTION_LABEL[ret.resolution]}{ret.refundMinor ? ` · ${formatMoney(ret.refundMinor, currency)}` : ""}</p> : null}
-              {ret.creditNote ? <p>Credit note <span className="font-medium">{ret.creditNote.number}</span>{ret.order.invoice ? <> against <Link href={`/admin/invoices/${ret.order.invoice.id}`} className="underline">{ret.order.invoice.number}</Link></> : null}</p> : null}
+              {ret.creditNote ? <p>Credit note <span className="font-medium">{ret.creditNote.number}</span>{ret.order.invoice ? <> against {can(actor, "invoices.view") ? <Link href={`/admin/invoices/${ret.order.invoice.id}`} className="underline">{ret.order.invoice.number}</Link> : ret.order.invoice.number}</> : null}</p> : null}
               {ret.status === "COMPLETED" && ret.refundMinor && !ret.creditNote ? <p className="text-muted-foreground">No credit note: the order had no invoice.</p> : null}
-              {ret.resolutionNote ? <p className="pt-2 whitespace-pre-line">{ret.resolutionNote}</p> : null}
+              {ret.resolution === "REFUND" && can(actor, "payments.view") ? <p><Link href={`/admin/payments/refunds?q=${encodeURIComponent(ret.order.number)}`} className="underline">Refunds of this order</Link></p> : null}
+              {ret.resolutionNote ?<p className="pt-2 whitespace-pre-line">{ret.resolutionNote}</p> : null}
             </div>
           </Card>
           <Link href="/admin/returns" className="text-sm text-muted-foreground hover:underline">← All returns</Link>

@@ -35,6 +35,19 @@ export const PAYMENT_STATUS_LABEL: Record<string, string> = {
   REMITTED: "Paid in cash",
   FAILED_COLLECTION: "Cash not collected",
   VOID: "Void",
+  INITIATED: "Online payment started",
+  PENDING: "Payment pending",
+  PAID: "Paid",
+  FAILED: "Online payment failed",
+  REFUNDED: "Refunded",
+};
+
+export const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  COD: "Cash on Delivery",
+  CASH: "Cash",
+  BANK: "Bank transfer",
+  GATEWAY: "Online payment",
+  CREDIT: "On account",
 };
 
 export const SOURCE_LABEL: Record<string, string> = {

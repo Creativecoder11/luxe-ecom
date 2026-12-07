@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db/client";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { readImageMeta } from "@/lib/image-meta";
+import { stripImageMetadata } from "@/lib/image-strip";
 import { logger } from "@/lib/logging/logger";
 import { getStorage } from "@/lib/storage";
 import { recordAudit } from "@/modules/audit/service";
@@ -37,15 +38,18 @@ export async function addProductImages(actor: StaffActor, productId: string, fil
     if (file.bytes.byteLength > MAX_IMAGE_BYTES) throw new ValidationError(`“${file.name}” is larger than 5 MB.`);
     const meta = readImageMeta(file.bytes);
     if (!meta) throw new ValidationError(`“${file.name}” is not a JPEG, PNG or WebP image (or its dimensions are invalid).`);
+    // Photos can carry a location: only the metadata-free copy is stored.
+    const bytes = stripImageMetadata(file.bytes, meta.format);
+    if (!bytes) throw new ValidationError(`“${file.name}” is damaged or incomplete. Save it again and retry.`);
     const key = `products/${productId.slice(-2).toLowerCase()}/${randomBytes(18).toString("base64url")}.${meta.extension}`;
-    return { file, meta, key };
+    return { bytes, meta, key };
   });
 
   const storage = getStorage();
   const stored: string[] = [];
   try {
     for (const p of prepared) {
-      await storage.put(p.key, p.file.bytes, p.meta.mimeType);
+      await storage.put(p.key, p.bytes,p.meta.mimeType);
       stored.push(p.key);
     }
     await db.$transaction(async (tx) => {
@@ -54,7 +58,7 @@ export async function addProductImages(actor: StaffActor, productId: string, fil
           productId,
           storageKey: p.key,
           mimeType: p.meta.mimeType,
-          sizeBytes: p.file.bytes.byteLength,
+          sizeBytes: p.bytes.byteLength,
           width: p.meta.width,
           height: p.meta.height,
           alt: product.title,
@@ -65,7 +69,7 @@ export async function addProductImages(actor: StaffActor, productId: string, fil
         action: "product.media_added",
         entityType: "Product",
         entityId: productId,
-        after: { files: prepared.map((p) => ({ key: p.key, bytes: p.file.bytes.byteLength, width: p.meta.width, height: p.meta.height })) },
+        after: { files: prepared.map((p) => ({ key: p.key, bytes: p.bytes.byteLength, width: p.meta.width, height: p.meta.height })) },
       });
     });
   } catch (error) {
@@ -99,7 +103,10 @@ export async function moveMedia(actor: StaffActor, mediaId: string, direction: "
   const target = direction === "up" ? index - 1 : index + 1;
   if (target < 0 || target >= all.length) return;
   [all[index], all[target]] = [all[target]!, all[index]!];
-  await db.$transaction(all.map((m, i) => db.productMedia.update({ where: { id: m.id }, data: { sortOrder: i } })));
+  await db.$transaction(async (tx) => {
+    for (const [i, m] of all.entries()) await tx.productMedia.update({ where: { id: m.id }, data: { sortOrder: i } });
+    await recordAudit(tx, actor, { action: "product.media_moved", entityType: "Product", entityId: media.productId, before: { key: media.storageKey, position: index }, after: { key: media.storageKey, position: target } });
+  });
 }
 
 export async function deleteMedia(actor: StaffActor, mediaId: string) {

@@ -9,7 +9,7 @@ app/ (routes, server components, server actions, route handlers)   ← presentat
   └─ calls → modules/<domain>/service.ts                            ← domain services (authz + validation + transactions)
                 └─ modules/<domain>/repository.ts                    ← data access (Prisma only here)
                 └─ lib/events (outbox.enqueue in same tx)            ← async side-effects
-jobs/worker.ts (pg-boss) → outbox dispatcher → integrations/<port>/<provider>.ts
+jobs/worker.ts (custom poller, FOR UPDATE SKIP LOCKED; no pg-boss, D-049) → outbox dispatcher → integrations/<port>/<provider>.ts
 ```
 
 Rules:
@@ -78,13 +78,13 @@ Conventions: `cuid` string IDs; `createdAt`/`updatedAt` on all tables; money as 
 - **ReturnRequest** / **ReturnItem** (condition, restockDecision), **Refund**, **CreditNote**
 
 ### Fulfilment and couriers (Gates 4 and 6)
-- **CourierProvider** (code, name, mode `MANUAL|API`, status `UNCONFIGURED|SANDBOX|ACTIVE|DISABLED`), **IntegrationCredentialReference** (points to a secret manager key, never the raw secret in DB plaintext)
-- **Shipment** (orderId, providerId, trackingCode, consignmentId, status per SRS §9, codAmount, chargeAmount, bookedAt), **ShipmentEvent** (providerStatusRaw, mappedStatus, occurredAt, source `MANUAL|WEBHOOK|POLL`, dedupKey unique)
-- **TrackingException** (MISSING, STUCK, DAMAGED…), **CODRemittance** + items, **CourierCharge**
+- **CourierProvider** (code, name, adapter, manualEnabled, apiStatus `UNCONFIGURED|SANDBOX|ACTIVE|DISABLED`, credentialRef = the *name* of an environment variable, never a secret; a CHECK refuses SANDBOX/ACTIVE without credentialRef + verifiedAt). No secret-manager table exists yet (D-055)
+- **Shipment** (orderId, providerId, trackingCode, consignmentId, status per SRS §9, codAmount, chargeAmount, bookedAt, statusBeforeException, backfilled), **ShipmentEvent** (append-only; providerStatusRaw, status, occurredAt, source `MANUAL|WEBHOOK|POLL|SYSTEM|BACKFILL`, dedupKey unique)
+- **TrackingException** (STUCK, MISSING_UPDATE, DELIVERY_FAILED, DAMAGED, RETURNED_TO_ORIGIN…; one OPEN per kind), **CodRemittance** + **CodRemittanceItem** (immutable once reconciled; a payment settles once), **CourierCharge** (void-only)
 - **ShippingZone** / **ShippingRate** (district/upazila mapping, fee, codAllowed)
 
 ### Payments and invoices (Gate 4)
-- **Payment** (orderId, method `COD|GATEWAY|CASH|BANK`, status per SRS §9, amount, collectedAt), **PaymentTransaction** (provider events, signature verified flag)
+- **Payment** (orderId, method `COD|CASH|BANK|GATEWAY|CREDIT` (D-061), status per SRS §9, amount, collectedAt), **PaymentTransaction** (provider events, signature verified flag)
 - **Invoice** (number sequential per FY, orderId, issuedAt, totals snapshot, pdfStorageKey), **InvoiceSequence** (businessId, fiscalYear, nextValue; locked FOR UPDATE)
 
 ### CRM and support (Gate 5)
@@ -93,8 +93,8 @@ Conventions: `cuid` string IDs; `createdAt`/`updatedAt` on all tables; money as 
 - **CustomerTag** + assignments, **CustomerNote**, **CRMLead** (stage), **Interaction** (channel, direction, summary, actorId), **FollowUpTask** (assigneeId, dueAt, status), **CallLog** (disposition), **SupportTicket** + **SupportMessage** (internal flag), SLA fields
 
 ### Messaging, events and integration (Gate 6)
-- **NotificationTemplate** (event, channel, locale, body), **MessageDispatch** (status `QUEUED|SENT|DELIVERED|FAILED|SKIPPED_NO_CONSENT|UNCONFIGURED`, providerMessageId, attempts), **Campaign**, **AutomationRule** (R2)
-- **OutboxEvent** (type, payload, status, attempts, availableAt, idempotencyKey unique), **WebhookEvent** (provider, externalId unique, signatureValid, payload, processedAt)
+- **NotificationTemplate** (event, channel, locale, body, version; English defaults in code), **MessageDispatch** (status `QUEUED|SENT|DELIVERED|FAILED|SKIPPED_NO_CONSENT|SKIPPED_NO_RECIPIENT|UNCONFIGURED`, providerMessageId, attempts, dedupKey unique; a CHECK refuses SENT/DELIVERED without a real provider message id), **MessageDispatchEvent** (append-only delivery history), **MessagingProvider** (no row = UNCONFIGURED), **Campaign**, **AutomationRule** (R2)
+- **OutboxEvent** (type, payload, status, attempts, availableAt, idempotencyKey unique, lockedAt/lockedBy, note), **WorkerHeartbeat**, **JobRun** (Gate 6). **WebhookEvent** is planned with the first live provider (Gate 9); not created yet
 
 ### Settings and content
 - **BusinessSettings**, **FeatureFlag** (moduleKey, enabled), **StorefrontTheme**, **ContentPage**, **Banner**/**Campaign** placements, **Expense** (R1 finance)
@@ -188,7 +188,36 @@ Permission key format: `<module>.<verb>`. Verbs are `view, create, update, delet
 | staff | all | view, create, update | – | – | – | – | – | – | – |
 | audit-logs | view, export | view | – | – | – | – | – | – | – |
 
-Additional scoping: order agents and CRM agents can be limited to **assigned** records; inventory operators can be limited to their warehouses. Customers can only reach their own records (ownership check on every query, enforced by `customerId = session.customerId` in the repository layer).
+Roles of optional modules (SRS §5; the modules are off by default, exact keys in `identity/permissions.ts`): **Accountant** ledger, payables, finance and reports · **HR manager** employees, attendance, leave · **POS cashier** own till and shift · **Sales representative** view wholesale and distribution, quotes for own dealers (D-064). No built-in role below Store admin holds an `approvals.*` permission; the owner grants them through custom roles. The table above is the draft; what the server enforces is below.
+
+### Enforced system roles
+Seeded from `identity/permissions.ts`; `tests/unit/permission-matrix.test.ts` fails when this table and the code differ. A business may have edited a role since it was seeded: the stored role is what counts.
+
+| Role | Permissions |
+|---|---|
+| `owner` | all |
+| `store_admin` | all except `roles.manage`, `audit.export` |
+| `catalog_manager` | `catalog.view`, `catalog.create`, `catalog.update`, `catalog.publish`, `catalog.archive`, `catalog.delete`, `catalog.import`, `catalog.export`, `inventory.view`, `reports.view` |
+| `order_agent` | `catalog.view`, `inventory.view`, `orders.view`, `orders.create`, `orders.update`, `orders.cancel`, `customers.view`, `customers.pii`, `customers.manage`, `support.view`, `support.manage`, `couriers.view`, `couriers.manage`, `payments.view`, `invoices.view`, `payments.advance` (D-074) |
+| `courier_operator` | `orders.view`, `orders.update`, `returns.manage`, `couriers.view`, `couriers.manage`, `customers.view`, `support.view`, `payments.view` |
+| `crm_agent` | `orders.view`, `customers.view`, `customers.pii`, `customers.manage`, `support.view`, `support.manage`, `messaging.view`, `reports.view` |
+| `marketing_manager` | `catalog.view`, `customers.view`, `customers.export`, `messaging.view`, `messaging.manage`, `campaigns.manage`, `content.manage`, `reports.view` |
+| `finance_officer` | `orders.view`, `purchasing.view`, `purchasing.approve`, `couriers.view`, `couriers.reconcile`, `customers.view`, `payments.view`, `payments.record`, `payments.reconcile`, `payments.refund`, `invoices.view`, `invoices.issue`, `finance.view`, `finance.manage`, `reports.view`, `reports.export`, `catalog.view`, `inventory.view` |
+| `inventory_operator` | `catalog.view`, `inventory.view`, `inventory.adjust`, `purchasing.view`, `purchasing.manage`, `orders.view`, `reports.view` |
+| `accountant` | `orders.view`, `payments.view`, `invoices.view`, `finance.view`, `payables.view`, `payables.manage`, `purchasing.view`, `accounting.view`, `accounting.manage`, `accounting.post`, `accounting.close`, `reports.view`, `reports.export` |
+| `hr_manager` | `hr.view`, `hr.manage`, `hr.approve`, `reports.export` (D-071) |
+| `pos_cashier` | `catalog.view`, `inventory.view`, `pos.sell` |
+| `sales_representative` | `catalog.view`, `inventory.view`, `wholesale.view`, `wholesale.create`, `distribution.view` |
+
+### Where the draft and the code differ
+No permission was changed. Where the code gives **more** than the draft, the owner has to confirm it or ask for it to be reduced:
+- Store admin: all of payments and invoices (draft: view and create).
+- Order agent: `orders.cancel`, `customers.manage` and `support.manage` (draft: view and create). `couriers.manage` is settled by D-051.
+- Courier operator: `returns.manage` (not in the draft).
+
+Where the code gives **less** than the draft, deny by default stays: Catalog manager `purchasing.view` · Order agent `messaging.view` and order reports · Courier operator `couriers.reconcile`, `invoices.view` and courier reports · CRM agent `catalog.view`, `couriers.view` and `messaging.manage` · Inventory operator `inventory.transfer`. Settings have no separate "billing" permission. `staff.manage` covers creating, suspending and re-roling; there is no delete.
+
+Additional scoping: staff can be limited to the records of their active teams (the membership alone changes nothing), and to retail locations (tills and expenses). Policies are closed to anyone with any limit. Order agents and CRM agents can be limited to **assigned** records; inventory operators can be limited to their warehouses. Customers can only reach their own records (ownership check on every query, enforced by `customerId = session.customerId` in the repository layer).
 
 ## 7. Integration adapter contract
 

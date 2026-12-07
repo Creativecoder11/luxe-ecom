@@ -2,7 +2,7 @@
 
 A single-business, multi-channel commerce and operations platform for a Bangladesh-based, multi-category seller: storefront, unified orders, inventory, CRM, couriers, invoices and reporting, with optional ERP modules later.
 
-Project documents: [PRD](docs/PRD.md) · [SRS](docs/SRS.md) · [Requirements review](docs/REQUIREMENTS_REVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Routes](docs/ROUTES.md) · [Decisions](docs/DECISIONS.md) · **[Status](docs/STATUS.md)**
+Project documents: [PRD](docs/PRD.md) · [SRS](docs/SRS.md) · [Requirements review](docs/REQUIREMENTS_REVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Routes](docs/ROUTES.md) · [Decisions](docs/DECISIONS.md) · [Traceability](docs/TRACEABILITY.md) · **[Status](docs/STATUS.md)**
 
 ## Requirements
 - Node.js 24 (`nvm use`) · pnpm 10 (`corepack enable`)
@@ -32,8 +32,10 @@ For a real environment create the first owner with `pnpm bootstrap:owner --email
 | `pnpm lint` | ESLint, zero warnings allowed |
 | `pnpm test` | Unit tests |
 | `pnpm test:integration` | Migrates the `*_test` database, then runs DB tests |
-| `pnpm test:e2e` | Builds with `SHELL_PREVIEW=true`, then runs Playwright (desktop + mobile). First run: `pnpm exec playwright install chromium` |
+| `pnpm test:e2e` | Builds with `SHELL_PREVIEW=true`, then runs Playwright (desktop + mobile Chromium). `E2E_BROWSERS=all` adds Firefox, WebKit and a 360 px viewport (CI sets it). First run: `pnpm exec playwright install chromium` (with `all`: `chromium firefox webkit`) |
 | `pnpm check` | typecheck + lint + unit |
+| `pnpm build:offline` | production build with no database reachable: reports compile and type check, and the expected stop at prerendered shop pages |
+| `pnpm verify:test-db` | **read-only** check of `TEST_DATABASE_URL` (identity, migrations, table sizes) before an integration run; needs approval (OPERATIONS §10) |
 | `pnpm db:migrate` / `db:deploy` / `db:seed` / `db:studio` | Prisma |
 | `pnpm db:seed:catalog` | Sample multi-category catalog through the real services (dev/E2E only) |
 | `pnpm bootstrap:owner` | Production-safe first-owner creation |
@@ -50,10 +52,11 @@ For a real environment create the first owner with `pnpm bootstrap:owner --email
 | `NEXT_PUBLIC_STORE_NAME` | no | storefront name until the settings UI exists |
 | `SHELL_PREVIEW` | no (false) | enables `/styleguide` in a production build; rejected in production |
 | `AUTH_SECRET` | yes | 32+ random characters (`openssl rand -base64 32`) |
-| `E2E_DATABASE_URL` | for E2E | name must end in `_e2e`; reset and seeded on every run |
-| `EMAIL_PROVIDER` | no (none) | only `none` until a provider is contracted: nothing is ever reported as sent |
-| `STORAGE_DRIVER` / `STORAGE_LOCAL_DIR` | no (local) | `local` is development-only; `s3` is not implemented yet |
-| `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | dev seed | development owner account |
+| `E2E_DATABASE_URL` | for E2E | name must end in `_e2e`; **emptied** and seeded on every run. Must be separate from `DATABASE_URL` like the test database (same guard) |
+| `EMAIL_PROVIDER` | no (none) | `none`, `resend` or `smtp`; keep `none` until a provider is contracted: nothing is ever reported as sent |
+| `STORAGE_DRIVER` / `STORAGE_LOCAL_DIR` | no (local) | `local` is development-only; `s3` needs the `S3_*` variables in `.env.example` (not yet tested against a real bucket) |
+| `SEED_OWNER_EMAIL` / `SEED_OWNER_PASSWORD` | dev seed and E2E | development owner account. The email defaults to `owner@example.test`; the password is required by `pnpm db:seed` (10+ characters) and used by the browser tests |
+| `ALLOW_REMOTE_SEED` | no | `1` lets the seeds write to a database that is not on this machine. Leave it unset, above all while `DATABASE_URL` holds real data |
 
 ## Layout
 ```
@@ -69,5 +72,6 @@ tests/           unit, integration, e2e
 
 ## Deployment notes (so far)
 - Production builds query the database at build time (prerendered pages read the cached catalog): `DATABASE_URL` must be reachable during `pnpm build`.
+- Invoice PDFs read `assets/fonts/noto-sans-bengali/*.ttf` at run time (SIL OFL 1.1, licence beside them) and load `harfbuzzjs` unbundled; keep both in the deployed files (`next.config.ts` traces the fonts into the route).
 - Run behind a reverse proxy that overwrites `X-Forwarded-For` (used for rate limiting and audit IPs).
 - Grant the application DB role DML only (no `TRUNCATE`/DDL on `audit_logs`), and run migrations with a separate role (D-022).

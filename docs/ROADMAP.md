@@ -15,7 +15,7 @@
 
 ## 2. Gates and work packages
 
-Each work package (WP) is a small, reviewable change. A WP counts as done only when typecheck, lint, tests and build pass and the results are recorded in [STATUS.md](STATUS.md).
+Each work package (WP) is a small, reviewable change. A WP counts as done only when typecheck, lint, tests and build pass and the results are recorded in [STATUS.md](STATUS.md). Status of every gate and the requirements still partial: [Scope reconciliation 2026-11-30](STATUS.md#scope-reconciliation-2026-11-30).
 
 ### Gate 1: Foundation and design system
 - WP1.1 Scaffold Next.js 16 / TS strict / Tailwind 4 / ESLint / pnpm / `.nvmrc`
@@ -58,8 +58,8 @@ Each work package (WP) is a small, reviewable change. A WP counts as done only w
 ### Gate 6: Couriers and messaging (manual + adapter framework)
 - WP6.1 Courier adapter port, manual booking/tracking, shipment state machine, exceptions, RTO
 - WP6.2 COD remittance and courier charge reconciliation
-- WP6.3 Outbox + pg-boss worker, templates, dispatch log, retries, consent checks; providers report `UNCONFIGURED`
-- WP6.4 First real courier/SMS provider **only if credentials are supplied** (sandbox tests: signature, duplicate, timeout)
+- WP6.3 Outbox + custom worker (`FOR UPDATE SKIP LOCKED`, D-049; no pg-boss), templates, dispatch log, retries, consent checks; providers report `UNCONFIGURED`
+- WP6.4 Provider ports for couriers (Steadfast, Pathao, RedX), SMS, email and Meta, all `UNCONFIGURED`. A first real courier/SMS provider is added **only if credentials are supplied** (sandbox tests: signature, duplicate, timeout)
 
 ### Gate 7: Dashboard, reports and launch polish
 - WP7.1 Metric definitions doc + reporting service (gross/net sales, AOV, COD outstanding, return/RTO rate, courier SLA, repeat rate, estimated gross profit)
@@ -70,10 +70,10 @@ Each work package (WP) is a small, reviewable change. A WP counts as done only w
 ### Gate 8: Security and release audit (Release 1)
 RBAC/IDOR test suite, race tests, upload/CSRF/XSS review, secrets, backups and restore drill, staging deployment, production runbook, rollback test, truthful release report.
 
-### Gate 9: Release 2 (each behind a flag, after provider approval)
+### Gate 9: Release 2 (each behind a flag; code authorized 2026-11-29, providers unconfigured, D-057)
 Meta permitted APIs · live courier APIs and webhooks · payment gateway (bKash/Nagad/SSLCommerz) with refunds and reconciliation · consent-governed bulk SMS and autocall · multi-warehouse transfers · advanced PO · POS · wholesale price lists · money columns → `bigint` review.
 
-### Gate 10: Release 3 (separate bounded projects)
+### Gate 10: Release 3 (separate bounded projects; code authorized 2026-11-29, flags off and blocked in production, D-057)
 Dealer/distribution/SR · production/BOM · supply chain · import/export and LC document tracking · HR · approvals · general ledger · multi-business tenancy. Each needs its own sign-off, schema, RBAC, tests and rollout plan.
 
 ## 3. MVP (Release 1) acceptance criteria (F)

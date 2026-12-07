@@ -11,6 +11,7 @@ Legend: **R** = release · **G** = gate that makes it functional · Access: `pub
 | `/categories/[slug]` | Category listing with category-specific facets | 1 | 2 | public |
 | `/collections/[slug]` | Curated collection | 1 | 2 | public |
 | `/brands/[slug]` | Brand page | 1 | 2 | public |
+| `/compare?items=` | Product comparison, up to four products (D-080); 404 while the module is off | 1 | 7 | public, module on |
 | `/products/[slug]` | Product detail: gallery, variant picker, stock, specs, delivery estimate, reviews | 1 | 2 | public |
 | `/search` | Search results | 1 | 2 | public |
 | `/cart` | Cart | 1 | 3 | public |
@@ -47,22 +48,35 @@ Legend: **R** = release · **G** = gate that makes it functional · Access: `pub
 | `/admin/omnichannel` | Channel sources and connection status (manual until integrated) ✅ | orders.view | 1 | 4 |
 | `/admin/inventory` (+`/movements`) | Stock, adjustments ✅, ledger ✅ | inventory.* | 1 | 3 |
 | `/admin/purchasing` (+`/new`, `/[id]`, `/suppliers`) | Purchase orders, receiving, suppliers ✅ | purchasing.* | 1 | 3 |
-| `/admin/couriers` (+ shipments, exceptions, remittances) | Courier ops | couriers.* | 1 | 6 |
+| `/admin/couriers` (shipments), `/admin/couriers/[id]` (timeline, tracking updates, exceptions, tracking correction, charges), `/admin/couriers/exceptions` (review list, stuck check), `/admin/couriers/providers` (couriers; API status Not connected) ✅; booking on `/admin/orders/[id]` | Manual courier ops; courier APIs UNCONFIGURED | couriers.view / couriers.manage | 1 | 6 |
+| `/admin/couriers/remittances` (+`/[id]`) | COD courier statements: expected vs received, charges, discrepancies, reconcile ✅ | couriers.reconcile | 1 | 6 |
 | `/admin/crm/customers` (+`/[id]` Customer 360), `/admin/crm/leads`, `/admin/crm/tasks` | CRM: timeline, tags, notes, identities, consent, leads, follow-ups ✅ | customers.* | 1 | 5 |
 | `/admin/support` (+`/[id]`, `/calls`) | Tickets with first-response SLA, replies and internal notes; call log ✅ | support.* | 1 | 5 |
-| `/admin/messages` (+ templates, logs, campaigns) | Messaging | messaging.* | 1 | 6 |
+| `/admin/messages` (delivery log, queue, worker health, provider status, retry), `/admin/messages/[id]` (message and delivery history), `/admin/messages/templates` ✅; campaigns R2 | Messaging; SMS, email and Meta UNCONFIGURED (nothing is sent) | messaging.view / messaging.manage | 1 | 6 |
 | `/admin/invoices` (+`/[id]` printable) | Invoices, credit notes ✅ | invoices.view | 1 | 4 |
 | `/admin/payments` | COD ledger: outstanding, collected, remitted ✅ (record on the order page) | payments.* | 1 | 4 |
 | `/admin/finance` | Expenses, COD settlements, purchase cost | finance.* | 1 | 7 |
 | `/admin/reports` (+ sales, products, channels, inventory, couriers, crm) | Reports and exports | reports.* | 1 | 7 |
 | `/admin/content` | Homepage settings ✅ (pages/blog later) | content.manage | 1 | 7 |
-| `/admin/settings` (VAT, COD, checkout ✅), `/admin/settings/shipping` (delivery zones ✅), business identity / integrations later | Settings | settings.* | 1 | 3 / 7 |
+| `/admin/settings` (VAT, COD, checkout ✅; couriers and reservations: stuck-shipment days, reservation expiry ✅), `/admin/settings/shipping` (delivery zones ✅), business identity / integrations later | Settings | settings.* | 1 | 3 / 6 / 7 |
 | `/admin/marketing/coupons` | Coupons ✅ | campaigns.manage | 1 | 3 |
 | `/admin/staff` | Staff and roles | staff.* | 1 | 2 |
 | `/admin/audit-logs` | Audit trail | audit.view | 1 | 2 |
 
-### Feature-gated (hidden or "Not available yet" until built)
-`/admin/pos`, `/admin/wholesale` (R2) · `/admin/dealers`, `/admin/sales-reps`, `/admin/accounts`, `/admin/hr`, `/admin/production`, `/admin/import-export`, `/admin/approvals`, `/admin/supply-chain` (R3).
+### Added 2026-11-29 (code written, unverified)
+`/admin/catalog/collections`, `/admin/catalog/bundles`, `/admin/catalog/reviews`, `/admin/catalog/comparison` (module on) · `/admin/inventory/traceability` · `/admin/content/pages`, `/admin/content/theme` · `/admin/finance` (+categories, purchases, settlements) · `/admin/reports/[report]` (+export) · `/admin/payments/refunds`, `/admin/payments/gateway` · `/admin/settings/modules`, `/admin/settings/integrations` · `/admin/orders/[id]/packing-slip` · `/unsubscribe/[token]` · `/payment/[provider]/return/[ref]`.
+Flagged, off by default (404 while off): `/admin/inventory/transfers`, `/admin/purchasing/bills`, `/admin/marketing/campaigns`, `/admin/marketing/automation`, `/admin/omnichannel/inbox`, `/admin/pos`, `/admin/wholesale`, `/admin/dealers`, `/admin/sales-reps`, `/admin/accounts`, `/admin/hr`, `/admin/production`, `/admin/import-export`, `/admin/approvals`, `/account/wholesale`.
+Webhooks `/api/webhooks/{courier,payment,sms}/[provider]` and `/api/webhooks/meta` exist and return 404 while their provider is unconfigured.
+
+### Added 2026-11-30 (code written, unverified)
+`/admin` is the home of every staff member: the dashboard with `reports.view`, otherwise their work queue and modules. `/admin/audit-logs/export`. Inside flagged modules: `/admin/pos/receipts` (pos.sell) · `/admin/accounts/opening`, `/admin/accounts/year-end` (accounting.view) · `/admin/sales-reps/me` and `/admin/sales-reps/commissions/export` (distribution.view) · `/admin/wholesale/quotes/export` (wholesale.view). `/admin/hr/me` is in the menu of every linked employee.
+
+Completion drive (code written, unverified): `/admin/support/templates` (support.view; editing support.manage) · `/admin/invoices/[id]/pdf` (invoices.view) · `/admin/couriers/[id]/label` (couriers.view and orders.view) · `/admin/reports/attribution` (reports.view) · `/admin/accounts/reports/branch-results` (accounting.view, flagged) · `/shop?tag=` · `/admin/inventory?filter=damaged` · `/admin/messages/templates?lang=bn` · `/admin/audit-logs?request=` · `/admin/staff/teams` (staff.view; changes staff.manage) · `/admin/settings/policies` (settings.view without record limits; changes settings.manage and hr.manage or accounting.manage; both need migration `20261130090000_teams_policies_vat`). `/admin/accounts` and `/admin/purchasing/bills` answer 404 for staff limited to assigned records.
+
+Release 2 and 3 pass: `/admin/purchasing/[id]/edit` (purchasing.manage, drafts) · `/admin/purchasing/suppliers/[id]` (purchasing.view) · `/admin/inventory?warehouse=` · `/admin/reports/pos` (pos.manage), `/admin/reports/distribution` (wholesale.view and distribution.view), `/admin/reports/production` (production.view), `/admin/reports/trade` (trade.view): reports.view as well, and 404 while the module is off · `?branch=` on sales, products and POS reports.
+
+### Not built
+`/admin/supply-chain`: no requirements exist (D-062).
 
 ## API / route handlers
 | Route | Purpose | G |
@@ -73,8 +87,10 @@ Legend: **R** = release · **G** = gate that makes it functional · Access: `pub
 | `GET /media/[...key]` | Serves registered product and content images (nosniff, sandbox CSP) | 2 |
 | `POST /admin/content/upload` | Validated homepage image upload (same-origin, 5 MB) | 7 |
 | `GET /api/exports/[report]` | Permission-gated CSV | 7 |
-| `POST /api/webhooks/courier/[provider]` | Verified, idempotent courier webhooks | 6/9 |
-| `POST /api/webhooks/payment/[provider]` | Verified payment webhooks | 9 |
-| `POST /api/webhooks/sms/[provider]` | Delivery receipts | 6/9 |
+| `POST /api/webhooks/courier/[provider]` | Verified, idempotent courier webhooks. 404 until a courier API is connected (Gate 9) | 9 |
+| `POST /api/webhooks/payment/[provider]` | Verified payment webhooks (SSLCommerz; bKash as signed SNS messages). 404 until connected | 9 |
+| `POST /api/webhooks/sms/[provider]` | Delivery receipts. 404 until an SMS provider is connected; a message becomes DELIVERED only from a real receipt | 9 |
+| `POST /api/webhooks/sms/[provider]/inbound` | Customer texts; STOP withdraws SMS marketing consent. 404 until an SMS provider is connected; the text is not stored | 9 |
+| `POST /api/vitals` | Core Web Vitals of storefront pages, same origin, 2 KB, log only | 8 |
 
 Most mutations use **server actions**, which get Next.js origin checks for CSRF protection and Zod validation. Route handlers are reserved for webhooks, file streams and the auth endpoint.

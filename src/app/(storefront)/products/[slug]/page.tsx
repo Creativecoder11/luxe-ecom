@@ -1,9 +1,8 @@
-import { ImageOff } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import Image from "next/image";
+import { ProductGallery } from "./product-gallery";
 import { ProductGrid } from "@/components/storefront/product-grid";
 import { RatingStars } from "@/components/storefront/rating-stars";
 import { VariantPicker } from "@/components/storefront/variant-picker";
@@ -135,27 +134,8 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
         </nav>
 
         <div className="mt-6 grid gap-10 lg:grid-cols-2 lg:gap-14">
-          <div className="grid min-w-0 gap-3 self-start">
-            {product.media.length ? (
-              product.media.map((m, i) => (
-                <Image
-                  key={m.key}
-                  src={mediaUrl(m.key)}
-                  alt={m.alt ?? product.title}
-                  width={m.width ?? 1200}
-                  height={m.height ?? 1200}
-                  sizes="(min-width: 1024px) 50vw, 100vw"
-                  loading={i === 0 ? "eager" : "lazy"}
-                  fetchPriority={i === 0 ? "high" : undefined}
-                  className="h-auto w-full rounded-xl bg-surface-muted object-cover"
-                />
-              ))
-            ) : (
-              <div className="flex aspect-square w-full items-center justify-center rounded-xl bg-surface-muted text-subtle-foreground">
-                <ImageOff className="size-10" aria-hidden="true" />
-                <span className="sr-only">No product image</span>
-              </div>
-            )}
+          <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
+            <ProductGallery images={product.media} title={product.title} />
           </div>
 
           <div className="lg:sticky lg:top-28 lg:self-start">

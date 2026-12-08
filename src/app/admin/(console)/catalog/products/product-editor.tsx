@@ -510,8 +510,9 @@ export function ProductEditor({ categories, templates, brands, taxClasses, produ
         </div>
       </Card>
 
+      {/* Bleeds exactly to the admin shell's content padding (px-3 sm:px-5); a wider bleed overflows the page sideways. */}
       {canEdit && product?.status !== "ARCHIVED" ? (
-        <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+        <div className="sticky bottom-0 z-10 -mx-3 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-3 py-3 backdrop-blur sm:-mx-5 sm:px-5">
           <p className="text-sm text-muted-foreground">
             {product ? (
               <>Status: <Badge tone={product.status === "ACTIVE" ? "success" : "neutral"}>{product.status === "ACTIVE" ? "Published" : "Draft"}</Badge></>

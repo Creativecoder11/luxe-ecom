@@ -9,7 +9,6 @@ import { AdminPageSkeleton } from "@/components/admin/page-skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { Alert, Card } from "@/components/ui/display";
 import { Field, Select } from "@/components/ui/form-controls";
-import { SubmitButton } from "@/components/ui/submit-button";
 import { isModuleEnabled } from "@/modules/features/flags";
 import { can } from "@/modules/identity/actor";
 import { requireStaff } from "@/modules/identity/session";
@@ -19,6 +18,7 @@ import { isReportKey, reportDefinition, type ReportFilterKey } from "@/modules/r
 import { businessDay, filterParams, parseReportFilters, PRESET_LABEL, PRESETS, SOURCES, type RawParams } from "@/modules/reports/report-filters";
 import { getReportFilterOptions, runReport } from "@/modules/reports/report.service";
 import { PeriodFields } from "../period-fields";
+import { ReportFilterForm } from "../report-filter-form";
 import { DefinitionList, MetricGrid, ReportChartCard, ReportTableCard, tablePageParam } from "../report-view";
 
 export const metadata: Metadata = { title: "Report" };
@@ -80,9 +80,9 @@ async function Report({ params, searchParams }: Props) {
         }
       />
       {filters.period.problem && offers("period") ? <Alert tone="warning" className="mb-4">{filters.period.problem}</Alert> : null}
-      <Card className="mb-4 p-4">
-        {/* Remounted per query so the controls always show the filters in use. */}
-        <form key={query.toString()} role="search" aria-label="Filter report" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+      {/* Remounted per query so the controls always show the filters in use. */}
+      <Card key={query.toString()} className="mb-4 p-4">
+        <ReportFilterForm action={`/admin/reports/${key}`} clear={<Link href={`/admin/reports/${key}`} className={buttonVariants({ variant: "ghost" })}>Clear</Link>}>
           {offers("period") ? (
             <PeriodFields
               preset={filters.period.preset}
@@ -101,11 +101,7 @@ async function Report({ params, searchParams }: Props) {
           {offers("warehouse") ? <FilterSelect id="rf-warehouse" name="warehouse" label="Location" value={filters.warehouseId} all="All locations" options={options.warehouses} /> : null}
           {offers("courier") ? <FilterSelect id="rf-courier" name="courier" label="Courier" value={filters.courierId} all="All couriers" options={options.couriers} /> : null}
           {offers("agent") ? <FilterSelect id="rf-agent" name="agent" label={key === "crm" ? "Agent (assignee)" : "Agent (entered the order)"} value={filters.agentId} all="All agents" options={options.agents} /> : null}
-          <div className="flex gap-2">
-            <SubmitButton variant="outline">Apply filters</SubmitButton>
-            <Link href={`/admin/reports/${key}`} className={buttonVariants({ variant: "ghost" })}>Clear</Link>
-          </div>
-        </form>
+        </ReportFilterForm>
       </Card>
       {result.notes.length > 0 ? (
         <Alert tone="info" className="mb-4">

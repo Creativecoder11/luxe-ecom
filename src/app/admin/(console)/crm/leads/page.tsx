@@ -29,7 +29,7 @@ async function Leads({ searchParams }: { searchParams: Promise<Record<string, st
   if (!can(actor, "customers.view")) return <AccessDenied permission="customers.view" />;
   const filters = { stage: first(sp.stage), mine: sp.mine === "1", q: first(sp.q), page: Number(first(sp.page) ?? 1) || 1 };  const [r, staff] = await Promise.all([listLeads(actor, filters), listAssignableStaff(actor)]);
   const manage = can(actor, "customers.manage");
-  const tab = (label: string, href: string, active: boolean) => <Link href={href} aria-current={active ? "page" : undefined} className={`rounded-md px-3 py-1.5 text-sm ${active ? "bg-primary text-primary-foreground" : "hover:bg-surface-muted"}`}>{label}</Link>;
+  const tab = (label: string, href: string, active: boolean) => <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`rounded-md px-3 py-1.5 text-sm ${active ? "bg-primary text-primary-foreground" : "hover:bg-surface-muted"}`}>{label}</Link>;
   return (
     <>
       <AdminPageHeader title="Leads" description="People who asked about something but have not ordered. A phone that already belongs to a customer is linked to that customer." />
